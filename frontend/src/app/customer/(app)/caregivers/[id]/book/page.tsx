@@ -148,6 +148,18 @@ export default function BookPage() {
   const [weekdays, setWeekdays] = useState<number[]>([1, 2, 3, 4, 5]);
   const [from, setFrom] = useState("10:00");
   const [to, setTo] = useState("11:00");
+  // Pre-fill date & time window when arriving from Home's Quick-Care planner.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time prefill synced from URL
+    const presetDate = search.get("date");
+    const presetFrom = search.get("from");
+    const presetTo = search.get("to");
+    if (presetDate) setStart(presetDate);
+    if (presetFrom) {
+      setFrom(presetFrom);
+      setTo(presetTo || plusOneHour(presetFrom));
+    }
+  }, [search]);
   const [promo, setPromo] = useState("");
   const [promoError, setPromoError] = useState<string | null>(null);
   const [applied, setApplied] = useState<PromoQuote | null>(null);

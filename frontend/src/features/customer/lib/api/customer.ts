@@ -102,8 +102,17 @@ export const addressesApi = {
 
 export const caregiversApi = {
   /** GET /caregivers?specialty=&city= (public, approved caregivers, best rated first) */
-  search: (q: PageQuery & { specialty?: Specialty; city?: string; lat?: number; lng?: number }) =>
-    http.get<Paginated<CaregiverSearchItem>>("/caregivers", q),
+  search: (
+    q: PageQuery & {
+      specialty?: Specialty;
+      city?: string;
+      lat?: number;
+      lng?: number;
+      date?: string;
+      timeWindowStart?: string;
+      timeWindowEnd?: string;
+    },
+  ) => http.get<Paginated<CaregiverSearchItem>>("/caregivers", q),
   /** GET /caregivers/nearby?lat&lng&specialty — nearby-now (emergency) search, nearest first (auth required). */
   nearbyNow: (lat: number, lng: number, specialty?: Specialty) =>
     http.get<Paginated<NearbyCaregiver>>("/caregivers/nearby", { lat, lng, limit: 20, ...(specialty ? { specialty } : {}) }),

@@ -101,6 +101,7 @@ export function LiveLocationMap({
   destLng?: number;
   directionsUrl?: string;
 }) {
+  const [routeEtaMinutes, setRouteEtaMinutes] = useState<number | null>(null);
   const t = useTranslations("customerB.liveTrack");
   const now = useNow(60_000);
   const loc = useQuery({
@@ -136,8 +137,21 @@ export function LiveLocationMap({
       </div>
     );
   }
-  const eta = effectiveEta(loc.data.etaMinutes, loc.data.at, now, loc.data.estimate);
-  const arriving = eta <= 0;
+
+  // Detect backend's last-resort fallback (no live or ambient GPS from caregiver yet,
+  // where backend returns the Home address coordinates with estimate=true).
+  const hasCaregiverCoords =
+    hasDest &&
+    Number.isFinite(loc.data.lat) &&
+    Number.isFinite(loc.data.lng) &&
+    (Math.abs(loc.data.lat - destLat) > 0.00025 || Math.abs(loc.data.lng - destLng) > 0.00025);
+  const waitingForGps = Boolean(loc.data.estimate && !hasCaregiverCoords);
+
+  const eta =
+    routeEtaMinutes != null
+      ? routeEtaMinutes
+      : effectiveEta(loc.data.etaMinutes, loc.data.at, now, loc.data.estimate);
+  const arriving = !waitingForGps && eta <= 0;
   const { days, hours, mins } = splitEta(eta);
   const shortName = caregiverName?.split(" ")[0] || "Doctor";
 
@@ -150,7 +164,16 @@ export function LiveLocationMap({
             <Navigation className="size-6" strokeWidth={2} />
           </span>
           <div className="min-w-0 flex-1">
-            {arriving ? (
+            {waitingForGps ? (
+              <>
+                <p className="text-[11px] font-bold tracking-[0.14em] text-brand-100 uppercase">
+                  On the way
+                </p>
+                <p className="mt-0.5 text-xl font-extrabold leading-tight">
+                  Updating live location…
+                </p>
+              </>
+            ) : arriving ? (
               <p className="text-2xl font-extrabold leading-tight">{t("arrivingNow")}</p>
             ) : (
               <>
@@ -192,7 +215,15 @@ export function LiveLocationMap({
             </p>
           </div>
           <span className="flex shrink-0 items-center gap-1.5 self-start rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold tracking-wide text-accent-300 uppercase">
-            {loc.data.estimate ? (
+            {waitingForGps ? (
+              <>
+                <span className="relative flex size-2">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent-400 opacity-70" />
+                  <span className="relative inline-flex size-2 rounded-full bg-accent-400" />
+                </span>
+                Locating
+              </>
+            ) : loc.data.estimate ? (
               <>
                 <Navigation className="size-2.5" />
                 {t("estimated")}
@@ -214,13 +245,15 @@ export function LiveLocationMap({
         <LiveRouteMap
           lat={destLat}
           lng={destLng}
-          originLat={loc.data.lat}
-          originLng={loc.data.lng}
+          originLat={hasCaregiverCoords ? loc.data.lat : null}
+          originLng={hasCaregiverCoords ? loc.data.lng : null}
           originLabel={shortName}
           destLabel="Home"
           heightClass="h-60"
           directionsUrl={directionsUrl}
           modalTitle={`${caregiverName ?? "Caregiver"} — Live route`}
+          waitingHint={waitingForGps ? `Locating ${shortName}…` : undefined}
+          onRouteEta={hasCaregiverCoords ? setRouteEtaMinutes : undefined}
         />
       )}
     </div>

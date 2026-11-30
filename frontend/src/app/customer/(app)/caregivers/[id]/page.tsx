@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, BadgeCheck, Briefcase, CalendarCheck2, ChevronRight, Clock3, History, MapPin, MapPinned, Repeat, ShieldCheck, Siren } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useFmt } from "@shared/i18n/use-fmt";
 import { useLabels } from "@shared/i18n/use-labels";
@@ -21,10 +21,20 @@ const DAYS = [1, 2, 3, 4, 5, 6, 0];
 
 export default function CaregiverProfilePage() {
   const { id } = useParams<{ id: string }>();
+  const search = useSearchParams();
   const c = useCaregiver(id);
   const t = useTranslations("customerA.profile");
   const f = useFmt();
   const L = useLabels();
+
+  const bookQuery = new URLSearchParams();
+  for (const key of ["addressId", "date", "from", "to"]) {
+    const val = search.get(key);
+    if (val) bookQuery.set(key, val);
+  }
+  const bookHref = bookQuery.toString()
+    ? `/customer/caregivers/${id}/book?${bookQuery.toString()}`
+    : `/customer/caregivers/${id}/book`;
 
   // Visit history with *this* caregiver, drawn from the customer's own bookings.
   const bookings = useQuery({
@@ -157,7 +167,7 @@ export default function CaregiverProfilePage() {
             <Card className="hidden p-5 lg:block">
               <p className="text-sm text-ink-600">{t("bookHint", { name: p.user.fullName.split(" ")[0] })}</p>
               <Link
-                href={`/customer/caregivers/${p.id}/book`}
+                href={bookHref}
                 className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-brand-600 font-semibold text-white shadow-card hover:bg-brand-700"
               >
                 <CalendarCheck2 className="size-4" /> {t("bookVisit")}
@@ -223,7 +233,7 @@ export default function CaregiverProfilePage() {
       {p && (
         <div className="fixed inset-x-0 bottom-[calc(64px+env(safe-area-inset-bottom))] z-20 border-t border-ink-100 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
           <Link
-            href={`/customer/caregivers/${p.id}/book`}
+            href={bookHref}
             className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-brand-600 font-semibold text-white shadow-card"
           >
             <CalendarCheck2 className="size-4" /> {t("bookMobile", { name: p.user.fullName.split(" ")[0], price: formatMoney(p.ratePerVisit) })}

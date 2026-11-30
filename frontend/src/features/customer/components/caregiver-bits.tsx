@@ -52,13 +52,14 @@ export function VerifiedTag({ className }: { className?: string }) {
 }
 
 /** Search result card. */
-export function CaregiverCard({ c }: { c: CaregiverSearchItem }) {
+export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQuery?: string }) {
   const t = useTranslations("customerA.bits");
   const L = useLabels();
   const f = useFmt();
+  const href = hrefQuery ? `/customer/caregivers/${c.id}?${hrefQuery}` : `/customer/caregivers/${c.id}`;
   return (
     <Link
-      href={`/customer/caregivers/${c.id}`}
+      href={href}
       className="group flex h-full flex-col rounded-2xl border border-ink-100 bg-white p-5 shadow-card transition-colors hover:border-brand-300"
     >
       <div className="flex items-start gap-3">

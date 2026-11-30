@@ -15,6 +15,8 @@ import { session } from "@/features/admin/lib/api/session";
 import { sessionReady, sessionRole, subscribeBootstrap } from "@shared/api/session";
 import { formatPkMobile } from "@shared/lib/phone";
 import { ProfileMenu } from "@shared/ui/profile-menu";
+import { HeaderDatePill } from "@shared/ui/header-date-pill";
+import { ThemeToggle } from "@shared/ui/theme-toggle";
 import { Avatar } from "@shared/ui/misc";
 import { useSidebarCollapsed } from "@shared/lib/use-sidebar-collapsed";
 import { Sidebar } from "./sidebar";
@@ -101,7 +103,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-ink-100 bg-white/85 px-4 backdrop-blur sm:px-6">
+      <header className="sticky top-0 z-20 flex h-16 items-center gap-2.5 border-b border-ink-100 bg-white/95 px-4 backdrop-blur sm:px-6">
         <IconButton label={t("openMenu")} className="lg:hidden" onClick={() => setMenuOpen(true)}>
           <Menu className="size-5" />
         </IconButton>
@@ -114,9 +116,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             {collapsed ? <PanelLeftOpen className="rtl:-scale-x-100 size-5" /> : <PanelLeftClose className="rtl:-scale-x-100 size-5" />}
           </IconButton>
         </div>
+        <HeaderDatePill scheduleHref="/admin/bookings" scheduleLabel="View bookings" />
         <div className="flex-1" />
         <LanguageToggle />
-        <div className="border-s border-ink-100 ps-2">
+        <ThemeToggle />
+        <div className="hidden h-6 w-px bg-ink-200/80 sm:block" aria-hidden />
+        <div>
           <ProfileMenu
             name={me.data?.fullName || t("adminName")}
             phone={current ? formatPkMobile(current.phone) : ""}

@@ -13,6 +13,8 @@ import { useSidebarCollapsed } from "@shared/lib/use-sidebar-collapsed";
 import { formatPkMobile } from "@shared/lib/phone";
 import { IconButton } from "@shared/ui/button";
 import { ProfileMenu } from "@shared/ui/profile-menu";
+import { HeaderDatePill } from "@shared/ui/header-date-pill";
+import { ThemeToggle } from "@shared/ui/theme-toggle";
 import { Avatar } from "@shared/ui/misc";
 import { meApi, notificationsApi } from "@/features/customer/lib/api/customer";
 import { ApiError, http } from "@/features/customer/lib/api/http";
@@ -211,7 +213,7 @@ export function CustomerShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-ink-100 bg-white/90 px-4 backdrop-blur sm:px-6 lg:h-16">
+      <header className="sticky top-0 z-20 flex h-14 items-center gap-2.5 border-b border-ink-100 bg-white/95 px-4 backdrop-blur sm:px-6 lg:h-16">
         <Link href="/customer" className="lg:hidden" aria-label={tn("home")}>
           <LogoMark className="size-8" />
         </Link>
@@ -220,6 +222,7 @@ export function CustomerShell({ children }: { children: React.ReactNode }) {
             {collapsed ? <PanelLeftOpen className="rtl:-scale-x-100 size-5" /> : <PanelLeftClose className="rtl:-scale-x-100 size-5" />}
           </IconButton>
         </div>
+        <HeaderDatePill scheduleHref="/customer/bookings" scheduleLabel="View bookings" />
         <div className="flex-1" />
         <LanguageToggle onChange={(l) => meApi.update({ preferredLanguage: l === "ur" ? "UR" : "EN" }).catch(() => undefined)} />
         <NotificationBell
@@ -244,12 +247,15 @@ export function CustomerShell({ children }: { children: React.ReactNode }) {
             withCount: (n) => tn("notificationsNew", { count: n }),
           }}
         />
-        <div className="hidden border-s border-ink-100 ps-2 lg:block">
+        <ThemeToggle />
+        <div className="hidden h-6 w-px bg-ink-200/80 lg:block" aria-hidden />
+        <div className="hidden lg:block">
           <ProfileMenu
             name={name}
             phone={phone}
             role={t("role")}
             items={[
+              { href: "/customer/account", label: t("items.profile"), icon: CircleUserRound },
               { href: "/customer/account/patients", label: t("items.patients"), icon: Users },
               { href: "/customer/account/addresses", label: t("items.addresses"), icon: MapPin },
               { href: "/customer/account/payments", label: t("items.payments"), icon: Wallet },

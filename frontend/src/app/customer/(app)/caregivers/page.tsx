@@ -1,13 +1,14 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { SearchX } from "lucide-react";
+import { Clock3, SearchX, X } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { PageHeader } from "@shared/page-header";
 import { Card } from "@shared/ui/card";
 import { EmptyState, ErrorState, FilterTabs, Pagination, Skeleton } from "@shared/ui/misc";
 import { Select } from "@shared/ui/select";
+import { useFmt } from "@shared/i18n/use-fmt";
 import { useLabels } from "@shared/i18n/use-labels";
 import { CITY_OPTIONS } from "@shared/lib/options";
 import type { Specialty } from "@shared/types";
@@ -21,6 +22,7 @@ const LIMIT = 12;
 export default function FindCarePage() {
   const router = useRouter();
   const t = useTranslations("customerA.find");
+  const f = useFmt();
   const L = useLabels();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -29,7 +31,18 @@ export default function FindCarePage() {
   const specialty = (SPECIALTIES.includes(raw as Specialty) ? raw : "ALL") as Specialty | "ALL";
   const city = params.get("city");
   const addressId = params.get("addressId");
+  const date = params.get("date");
+  const from = params.get("from");
+  const to = params.get("to");
   const page = Math.max(1, Number(params.get("page")) || 1);
+
+  // Forward location/date/time prefill to caregiver profile & booking form.
+  const prefillParams = new URLSearchParams();
+  if (addressId) prefillParams.set("addressId", addressId);
+  if (date) prefillParams.set("date", date);
+  if (from) prefillParams.set("from", from);
+  if (to) prefillParams.set("to", to);
+  const prefillQuery = prefillParams.toString();
 
   const setParams = (next: Record<string, string | null>) => {
     const q = new URLSearchParams(params.toString());
@@ -54,9 +67,33 @@ export default function FindCarePage() {
     label: a.label ? `${a.label} — ${a.addressLine}` : a.addressLine,
   }));
 
+  const hasScheduleFilter = Boolean(date && from && to);
+  const scheduleParams = hasScheduleFilter
+    ? { date: date!, timeWindowStart: from!, timeWindowEnd: to! }
+    : {};
+
   const results = useQuery({
-    queryKey: [...keys.caregivers, "search", specialty, city, geo.lat ?? "", geo.lng ?? "", page],
-    queryFn: () => caregiversApi.search({ specialty: specialty === "ALL" ? undefined : specialty, city: city ?? undefined, ...geo, page, limit: LIMIT }),
+    queryKey: [
+      ...keys.caregivers,
+      "search",
+      specialty,
+      city,
+      geo.lat ?? "",
+      geo.lng ?? "",
+      date ?? "",
+      from ?? "",
+      to ?? "",
+      page,
+    ],
+    queryFn: () =>
+      caregiversApi.search({
+        specialty: specialty === "ALL" ? undefined : specialty,
+        city: city ?? undefined,
+        ...geo,
+        ...scheduleParams,
+        page,
+        limit: LIMIT,
+      }),
   });
 
   return (
@@ -96,6 +133,25 @@ export default function FindCarePage() {
         </div>
       </div>
 
+      {hasScheduleFilter && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50 px-3.5 py-1.5 text-xs font-bold text-brand-800">
+            <Clock3 className="size-3.5 text-brand-600" />
+            <span>
+              Available on {f.dateLong(date!)} · <span className="tabular">{f.timeWindow(from!, to!)}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setParams({ date: null, from: null, to: null, page: null })}
+              aria-label="Clear date and time filter"
+              className="rounded-full p-0.5 text-brand-700 hover:bg-brand-100"
+            >
+              <X className="size-3.5" />
+            </button>
+          </span>
+        </div>
+      )}
+
       {results.isError ? (
         <Card>
           <ErrorState error={results.error} onRetry={() => results.refetch()} />
@@ -117,7 +173,7 @@ export default function FindCarePage() {
           </p>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {results.data.items.map((c) => (
-              <CaregiverCard key={c.id} c={c} />
+              <CaregiverCard key={c.id} c={c} hrefQuery={prefillQuery || undefined} />
             ))}
           </div>
           {results.data.total > LIMIT && (

@@ -829,6 +829,18 @@ export class CaregiversService {
               endDate: { gte: parsedDate },
             },
           },
+          bookings: {
+            none: {
+              visits: {
+                some: {
+                  scheduledDate: parsedDate,
+                  status: { in: ['CONFIRMED', 'EN_ROUTE', 'CHECKED_IN', 'IN_PROGRESS', 'CHECKED_OUT'] },
+                  timeWindowStart: { lt: query.timeWindowEnd! },
+                  timeWindowEnd: { gt: query.timeWindowStart! },
+                },
+              },
+            },
+          },
         };
       }
     }
