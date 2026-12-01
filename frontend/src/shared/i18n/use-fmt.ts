@@ -99,9 +99,16 @@ export function useFmt() {
       age: (dob: string | null, now: number) => {
         if (!dob || !now) return null;
         const b = new Date(dob);
+        if (Number.isNaN(b.getTime())) return null;
         const n = new Date(now);
         let a = n.getFullYear() - b.getFullYear();
         if (n.getMonth() < b.getMonth() || (n.getMonth() === b.getMonth() && n.getDate() < b.getDate())) a--;
+        if (a <= 0) {
+          let months = (n.getFullYear() - b.getFullYear()) * 12 + (n.getMonth() - b.getMonth());
+          if (n.getDate() < b.getDate()) months--;
+          if (months <= 0) return null;
+          return `${months} mo`;
+        }
         return t("ageYears", { n: a });
       },
       list: (items: string[]) => items.join(locale === "ur" ? "، " : ", "),

@@ -33,17 +33,24 @@ function Stat({
   value,
   hint,
   icon: Icon,
+  href,
 }: {
   label: string;
   value: string;
   hint?: React.ReactNode;
   icon: React.ComponentType<{ className?: string }>;
+  href?: string;
 }) {
-  return (
-    <Card className="p-5">
+  const inner = (
+    <Card
+      className={clsx(
+        "p-5 transition-all duration-150",
+        href && "group hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md",
+      )}
+    >
       <div className="flex items-start justify-between gap-3">
         <p className="text-sm font-semibold text-ink-500">{label}</p>
-        <span className="flex size-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
+        <span className="flex size-8 items-center justify-center rounded-lg border border-ink-100 bg-ink-25 text-brand-700">
           <Icon className="size-4" />
         </span>
       </div>
@@ -51,6 +58,7 @@ function Stat({
       {hint && <p className="mt-1 text-xs text-ink-500">{hint}</p>}
     </Card>
   );
+  return href ? <Link href={href} className="block">{inner}</Link> : inner;
 }
 
 function BookingsByStatus({ data }: { data: AnalyticsOverview["bookings"] }) {
@@ -200,15 +208,34 @@ export default function OverviewPage() {
               Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[126px] rounded-2xl" />)
             ) : (
               <>
-                <Stat label={t("stats.grossRevenue")} value={formatCompactMoney(d.payments.grossRevenue)} hint={t("stats.commissionEarned", { amount: formatCompactMoney(d.payments.commissionRevenue) })} icon={Wallet} />
-                <Stat label={t("stats.bookings")} value={d.bookings.total.toLocaleString()} hint={t("stats.visitsCompleted", { count: d.visits.completed.toLocaleString() })} icon={CalendarCheck2} />
                 <Stat
+                  href="/admin/payments"
+                  label={t("stats.grossRevenue")}
+                  value={formatCompactMoney(d.payments.grossRevenue)}
+                  hint={t("stats.commissionEarned", { amount: formatCompactMoney(d.payments.commissionRevenue) })}
+                  icon={Wallet}
+                />
+                <Stat
+                  href="/admin/bookings"
+                  label={t("stats.bookings")}
+                  value={d.bookings.total.toLocaleString()}
+                  hint={t("stats.visitsCompleted", { count: d.visits.completed.toLocaleString() })}
+                  icon={CalendarCheck2}
+                />
+                <Stat
+                  href="/admin/bookings"
                   label={t("stats.cancellationRate")}
                   value={formatPercent(d.bookings.cancellationRate)}
                   hint={t("stats.bookingsCancelled", { count: (d.bookings.byStatus.CANCELLED ?? 0).toLocaleString() })}
                   icon={XCircle}
                 />
-                <Stat label={t("stats.activeCaregivers")} value={d.caregivers.active.toLocaleString()} hint={t("stats.awaitingVerification", { count: d.caregivers.pendingVerification })} icon={BadgeCheck} />
+                <Stat
+                  href="/admin/caregivers"
+                  label={t("stats.activeCaregivers")}
+                  value={d.caregivers.active.toLocaleString()}
+                  hint={t("stats.awaitingVerification", { count: d.caregivers.pendingVerification })}
+                  icon={BadgeCheck}
+                />
               </>
             )}
           </div>
@@ -221,7 +248,7 @@ export default function OverviewPage() {
 
             <Card>
               <CardHeader title={t("attention.title")} description={t("attention.description")} />
-              <div className="p-2">
+              <div className="divide-y divide-ink-100 p-2">
                 <AttentionRow href="/admin/safety" icon={ShieldAlert} label={t("attention.critical")} count={hydrated ? critical.data?.total : undefined} tone="danger" />
                 <AttentionRow href="/admin/safety" icon={ShieldAlert} label={t("attention.openIncidents")} count={hydrated ? openIncidents.data?.total : undefined} tone="danger" />
                 <AttentionRow href="/admin/caregivers" icon={UserCheck} label={t("attention.toVerify")} count={d?.caregivers.pendingVerification} tone="accent" />

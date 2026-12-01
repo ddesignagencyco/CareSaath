@@ -87,11 +87,11 @@ export default function AddressesPage() {
         }
       />
       {addresses.isError ? (
-        <Card>
+        <Card tint={false}>
           <ErrorState error={addresses.error} onRetry={() => addresses.refetch()} />
         </Card>
       ) : addresses.data && addresses.data.length === 0 ? (
-        <Card>
+        <Card tint={false}>
           <EmptyState icon={MapPin} title={t("emptyTitle")} description={t("emptyHint")} />
         </Card>
       ) : (

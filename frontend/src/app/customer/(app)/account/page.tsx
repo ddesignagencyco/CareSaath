@@ -115,10 +115,13 @@ export default function AccountPage() {
                 ) : (
                   <Avatar name={t("you")} size="lg" />
                 )}
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="truncate text-lg font-extrabold text-ink-900">{profile?.fullName || t("addName")}</p>
-                  <p className="tabular text-sm text-ink-500">{profile ? formatPkMobile(profile.phone) : " "}</p>
-                  {profile && <p className="mt-0.5 text-xs text-ink-400">{t("memberSince", { date: f.date(profile.createdAt) })}</p>}
+                  <p className="tabular mt-0.5 text-sm text-ink-500">{profile ? formatPkMobile(profile.phone) : " "}</p>
+                  <p className="mt-0.5 text-xs text-ink-400">
+                    {ts("role")}
+                    {profile ? ` · ${t("memberSince", { date: f.date(profile.createdAt) })}` : ""}
+                  </p>
                 </div>
               </div>
               <div className="pt-5">
@@ -130,7 +133,7 @@ export default function AccountPage() {
           <NotificationPrefsCard api={{ prefs: notificationsApi.prefs, setPref: notificationsApi.setPref }} />
         </div>
 
-        <Card className="divide-y divide-ink-100 overflow-hidden lg:hidden">
+        <Card tint={false} className="divide-y divide-ink-100 overflow-hidden lg:hidden">
           {MOBILE_LINKS.map(({ href, key, icon: Icon }) => (
             <Link key={href} href={href} className="flex items-center gap-3 px-5 py-4 text-sm font-semibold text-ink-800 hover:bg-ink-25">
               <Icon className="size-5 text-ink-400" />
@@ -142,7 +145,7 @@ export default function AccountPage() {
           ))}
         </Card>
 
-        <Card className="overflow-hidden lg:hidden">
+        <Card tint={false} className="overflow-hidden lg:hidden">
           <button
             type="button"
             onClick={signOut}

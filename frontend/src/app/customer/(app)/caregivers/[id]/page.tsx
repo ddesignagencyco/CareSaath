@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, BadgeCheck, Briefcase, CalendarCheck2, ChevronRight, Clock3, History, MapPin, MapPinned, Repeat, ShieldCheck, Siren } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useFmt } from "@shared/i18n/use-fmt";
 import { useLabels } from "@shared/i18n/use-labels";
@@ -21,10 +21,20 @@ const DAYS = [1, 2, 3, 4, 5, 6, 0];
 
 export default function CaregiverProfilePage() {
   const { id } = useParams<{ id: string }>();
+  const search = useSearchParams();
   const c = useCaregiver(id);
   const t = useTranslations("customerA.profile");
   const f = useFmt();
   const L = useLabels();
+
+  const bookQuery = new URLSearchParams();
+  for (const key of ["addressId", "date", "from", "to"]) {
+    const val = search.get(key);
+    if (val) bookQuery.set(key, val);
+  }
+  const bookHref = bookQuery.toString()
+    ? `/customer/caregivers/${id}/book?${bookQuery.toString()}`
+    : `/customer/caregivers/${id}/book`;
 
   // Visit history with *this* caregiver, drawn from the customer's own bookings.
   const bookings = useQuery({
@@ -60,33 +70,28 @@ export default function CaregiverProfilePage() {
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.5fr_1fr]">
           <div className="space-y-5">
             <Card className="p-5 sm:p-6">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
                 <Avatar name={p.user.fullName} src={p.photoUrl} size="lg" />
                 <div className="min-w-0 flex-1">
-                  <h1 className="text-2xl font-extrabold tracking-tight text-ink-900">{p.user.fullName}</h1>
-                  <p className="text-ink-500">{L.specialty(p.specialty)}</p>
-                  {p.availableNow && (
-                    <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-success-50 px-2.5 py-0.5 text-xs font-bold text-success-700 ring-1 ring-success-200">
-                      <span className="size-1.5 rounded-full bg-success-500" /> {t("availableNow")}
-                    </span>
-                  )}
-                  {p.badge && (
-                    <div className="mt-1.5">
-                      <TierBadge badge={p.badge} />
-                    </div>
-                  )}
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h1 className="text-2xl font-extrabold tracking-tight text-ink-900">{p.user.fullName}</h1>
+                    {p.availableNow && (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-success-700">
+                        <span className="size-2 rounded-full bg-success-500" />
+                        {t("availableNow")}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-sm font-medium text-ink-500">{L.specialty(p.specialty)}</p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
                     <Rating average={p.ratingAverage} count={p.ratingCount} />
+                    {p.badge && <TierBadge badge={p.badge} />}
                     {completedCount > 0 && (
                       <Badge tone="brand">
                         <Repeat className="size-3" /> {t("visitsTogether", { count: completedCount })}
                       </Badge>
                     )}
                   </div>
-                </div>
-                <div className="sm:text-end">
-                  <p className="tabular text-2xl font-extrabold text-ink-900">{formatMoney(p.ratePerVisit)}</p>
-                  <p className="text-xs text-ink-500">{t("perVisit")}</p>
                 </div>
               </div>
 
@@ -125,7 +130,7 @@ export default function CaregiverProfilePage() {
               )}
             </Card>
 
-            <Card>
+            <Card tint={false}>
               <CardHeader title={t("weeklyHours")} description={t("weeklyHoursHint")} />
               <CardBody>
                 <ul className="divide-y divide-ink-100">
@@ -153,12 +158,16 @@ export default function CaregiverProfilePage() {
             </Card>
           </div>
 
-          <div className="space-y-5">
-            <Card className="hidden p-5 lg:block">
-              <p className="text-sm text-ink-600">{t("bookHint", { name: p.user.fullName.split(" ")[0] })}</p>
+          <div className="space-y-5 lg:sticky lg:top-24">
+            <Card className="hidden p-5 sm:p-6 lg:block">
+              <div className="flex items-baseline justify-between border-b border-ink-100 pb-4">
+                <span className="text-xs font-semibold uppercase tracking-wider text-ink-400">{t("perVisit")}</span>
+                <span className="tabular text-2xl font-extrabold text-ink-900">{formatMoney(p.ratePerVisit)}</span>
+              </div>
+              <p className="mt-3.5 text-sm leading-relaxed text-ink-600">{t("bookHint", { name: p.user.fullName.split(" ")[0] })}</p>
               <Link
-                href={`/customer/caregivers/${p.id}/book`}
-                className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-brand-600 font-semibold text-white shadow-card hover:bg-brand-700"
+                href={bookHref}
+                className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-brand-600 font-semibold text-white shadow-card transition-colors hover:bg-brand-700"
               >
                 <CalendarCheck2 className="size-4" /> {t("bookVisit")}
               </Link>
@@ -180,7 +189,7 @@ export default function CaregiverProfilePage() {
               </CardBody>
             </Card>
 
-            <Card>
+            <Card tint={false}>
               <CardHeader title={t("recentVisitsTitle")} description={t("recentVisitsHint")} />
               <CardBody>
                 {!bookings.data ? (
@@ -198,7 +207,7 @@ export default function CaregiverProfilePage() {
                     {recentVisits.map((v) => (
                       <li key={v.id}>
                         <Link
-                          href={`/customer/visits/${v.id}`}
+                          href={`/customer/bookings/${v.bookingId}?visit=${v.id}`}
                           className="-mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-2.5 hover:bg-ink-50"
                         >
                           <div className="min-w-0">
@@ -223,7 +232,7 @@ export default function CaregiverProfilePage() {
       {p && (
         <div className="fixed inset-x-0 bottom-[calc(64px+env(safe-area-inset-bottom))] z-20 border-t border-ink-100 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
           <Link
-            href={`/customer/caregivers/${p.id}/book`}
+            href={bookHref}
             className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-brand-600 font-semibold text-white shadow-card"
           >
             <CalendarCheck2 className="size-4" /> {t("bookMobile", { name: p.user.fullName.split(" ")[0], price: formatMoney(p.ratePerVisit) })}

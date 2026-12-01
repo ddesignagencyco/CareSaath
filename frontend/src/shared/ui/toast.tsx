@@ -40,18 +40,18 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             className={clsx(
               "pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-xl border bg-white px-4 py-3 text-sm shadow-[0_10px_35px_rgba(0,0,0,0.18)] transition-all animate-in fade-in slide-in-from-bottom-2",
               t.kind === "success"
-                ? "border-emerald-500/30 text-ink-900"
+                ? "border-success-600/30 text-ink-900"
                 : t.kind === "info"
                   ? "border-brand-500/30 text-ink-900"
-                  : "border-rose-500/40 text-ink-900",
+                  : "border-danger-600/35 text-ink-900",
             )}
           >
             {t.kind === "success" ? (
-              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600" />
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success-600" />
             ) : t.kind === "info" ? (
               <Info className="mt-0.5 size-4 shrink-0 text-brand-600" />
             ) : (
-              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-rose-600" />
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-danger-600" />
             )}
             <p className="flex-1 font-medium leading-snug">{t.message}</p>
             <button

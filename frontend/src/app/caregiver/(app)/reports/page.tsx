@@ -29,7 +29,7 @@ export default function ReportsPage() {
         description={t("description")}
       />
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <Card>
+        <Card tint={false}>
           <CardHeader title={t("safetyReports")} />
           {reports.isError ? (
             <ErrorState error={reports.error} onRetry={() => reports.refetch()} />
@@ -64,7 +64,7 @@ export default function ReportsPage() {
           )}
         </Card>
 
-        <Card>
+        <Card tint={false}>
           <CardHeader title={t("disputes")} />
           {disputes.isError ? (
             <ErrorState error={disputes.error} onRetry={() => disputes.refetch()} />

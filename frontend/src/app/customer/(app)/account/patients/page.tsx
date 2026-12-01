@@ -110,11 +110,11 @@ export default function PatientsPage() {
         }
       />
       {patients.isError ? (
-        <Card>
+        <Card tint={false}>
           <ErrorState error={patients.error} onRetry={() => patients.refetch()} />
         </Card>
       ) : patients.data && patients.data.length === 0 ? (
-        <Card>
+        <Card tint={false}>
           <EmptyState icon={Users} title={t("emptyTitle")} description={t("emptyHint")} />
         </Card>
       ) : (

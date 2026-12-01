@@ -78,7 +78,7 @@ const VISIT_OTP_STATUSES: VisitStatus[] = [
  * reconnecting customer gets it immediately, and purged once the caregiver
  * checks in (no long-term location retention).
  */
-const VISIT_LOCATION_TTL_SECONDS = Number(process.env['VISIT_LOCATION_TTL_SECONDS'] ?? 60);
+const VISIT_LOCATION_TTL_SECONDS = Number(process.env['VISIT_LOCATION_TTL_SECONDS'] ?? 300);
 /** Rough average travel speed used only for the ETA estimate shown to the customer. */
 const VISIT_LOCATION_AVERAGE_SPEED_KMH = Number(process.env['VISIT_LOCATION_AVERAGE_SPEED_KMH'] ?? 25);
 /**
@@ -87,15 +87,10 @@ const VISIT_LOCATION_AVERAGE_SPEED_KMH = Number(process.env['VISIT_LOCATION_AVER
  * first per-visit fix streams in. Keeps the customer's timer from sitting on "waiting…".
  */
 const VISIT_LOCATION_FALLBACK_MAX_AGE_MINUTES = Number(
-  process.env['VISIT_LOCATION_FALLBACK_MAX_AGE_MINUTES'] ?? 15,
+  process.env['VISIT_LOCATION_FALLBACK_MAX_AGE_MINUTES'] ?? 1440,
 );
-/**
- * Default travel estimate (minutes) shown while the caregiver is EN_ROUTE but no GPS fix has
- * arrived at all. The ETA counts down from enRouteAt and is replaced the moment a real fix streams in.
- */
-const VISIT_DEFAULT_ETA_MINUTES = Number(process.env['VISIT_DEFAULT_ETA_MINUTES'] ?? 25);
 
-/** Shape returned to the customer's live visit tracker. `estimate` marks a pre-stream fallback ETA. */
+/** Shape returned to the customer's live visit tracker. `estimate` marks a pre-stream ambient fix. */
 export type VisitLocationFix = {
   visitId: string;
   lat: number;
@@ -310,7 +305,7 @@ export class VisitsService {
     private readonly caregivers: CaregiversService,
     @Optional() private readonly storage?: StorageService,
     @Optional() private readonly realtime?: RealtimeService,
-  ) {}
+  ) { }
 
   /** Prescriptions on the booking get a viewable `url` (the storage key stays internal). */
   private async withPrescriptionUrls<
@@ -728,22 +723,30 @@ export class VisitsService {
       Number(visit.booking.address.longitude),
     );
     const etaMinutes = Math.max(0, Math.round(meters / 1000 / VISIT_LOCATION_AVERAGE_SPEED_KMH * 60));
-    const payload = { visitId: id, lat: dto.lat, lng: dto.lng, at: new Date().toISOString(), etaMinutes };
+    const now = new Date();
+    const payload = { visitId: id, lat: dto.lat, lng: dto.lng, at: now.toISOString(), etaMinutes };
     await this.redis.client.set(
       this.visitLocationKey(id),
       JSON.stringify(payload),
       'EX',
       VISIT_LOCATION_TTL_SECONDS,
     );
+    // Keep the caregiver's real last-known GPS in sync so a brief gap or Render
+    // restart never drops the live route back to null.
+    void Promise.resolve(
+      this.prisma.caregiverProfile.update({
+        where: { id: caregiverId },
+        data: { currentLat: dto.lat, currentLng: dto.lng, locationUpdatedAt: now },
+      }),
+    ).catch(() => undefined);
     this.realtime?.emit({ users: [visit.booking.customerId] }, RealtimeEvents.visitLocation, payload);
     return { ok: true as const };
   }
 
   /**
    * Live fix for the customer's own visit tracker. Prefers the streamed per-visit fix; if none
-   * has arrived, falls back to an ETA from the caregiver's recent ambient GPS, and finally — while
-   * EN_ROUTE — to a default travel estimate counting down from enRouteAt, so the customer always
-   * sees a time. Returns null only when the caregiver isn't on the way.
+   * is in Redis, uses the caregiver's last real GPS position (CaregiverProfile.currentLat/Lng).
+   * Returns null when no real GPS exists — never fabricates a fake ETA or fake coordinates.
    */
   async getLocation(user: AuthUser, id: string): Promise<VisitLocationFix | null> {
     const visit = await this.prisma.visit.findFirst({
@@ -767,9 +770,6 @@ export class VisitsService {
     if (cached) {
       return JSON.parse(cached) as VisitLocationFix;
     }
-    // No per-visit fix yet. While EN_ROUTE, seed a fallback ETA from the caregiver's most
-    // recent ambient GPS fix (if fresh) so the customer sees an estimate right away instead
-    // of an indefinite "waiting for the caregiver to share their location".
     const cg = visit.booking?.caregiver;
     const addr = visit.booking?.address;
     if (
@@ -783,28 +783,17 @@ export class VisitsService {
       if (ageMs <= VISIT_LOCATION_FALLBACK_MAX_AGE_MINUTES * 60_000) {
         const lat = Number(cg.currentLat);
         const lng = Number(cg.currentLng);
-        return {
-          visitId: id,
-          lat,
-          lng,
-          at: new Date(cg.locationUpdatedAt).toISOString(),
-          etaMinutes: estimateEtaMinutes(lat, lng, Number(addr.latitude), Number(addr.longitude)),
-          estimate: true,
-        };
+        if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) {
+          return {
+            visitId: id,
+            lat,
+            lng,
+            at: new Date(cg.locationUpdatedAt).toISOString(),
+            etaMinutes: estimateEtaMinutes(lat, lng, Number(addr.latitude), Number(addr.longitude)),
+            estimate: true,
+          };
+        }
       }
-    }
-    // Last resort: the caregiver is on the way but no GPS has arrived (common on desktop,
-    // where high-accuracy geolocation fails). Show a default travel estimate that counts
-    // down from the moment they set off (enRouteAt), so the customer always sees a time.
-    if (visit.status === VisitStatus.EN_ROUTE && visit.enRouteAt && addr) {
-      return {
-        visitId: id,
-        lat: Number(addr.latitude),
-        lng: Number(addr.longitude),
-        at: new Date(visit.enRouteAt).toISOString(),
-        etaMinutes: VISIT_DEFAULT_ETA_MINUTES,
-        estimate: true,
-      };
     }
     return null;
   }
@@ -1050,7 +1039,7 @@ export class VisitsService {
 @Roles(UserRole.CAREGIVER)
 @Controller('caregiver/visits')
 export class CaregiverVisitsController {
-  constructor(private readonly visits: VisitsService) {}
+  constructor(private readonly visits: VisitsService) { }
 
   @Get()
   @ApiOperation({
@@ -1149,7 +1138,7 @@ export class CaregiverVisitsController {
 @Roles(UserRole.CUSTOMER, UserRole.ADMIN)
 @Controller('customer/visits')
 export class CustomerVisitsController {
-  constructor(private readonly visits: VisitsService) {}
+  constructor(private readonly visits: VisitsService) { }
 
   @Get(':id')
   @ApiOperation({
@@ -1176,4 +1165,4 @@ export class CustomerVisitsController {
   providers: [VisitsService, SmsService],
   exports: [VisitsService],
 })
-export class VisitsModule {}
+export class VisitsModule { }

@@ -21,6 +21,10 @@ export interface LiveRouteMapProps {
   directionsUrl?: string;
   /** Title for the expanded fullscreen map modal. */
   modalTitle?: string;
+  /** Show a subtle hint pill when waiting for the caregiver's first GPS fix. */
+  waitingHint?: string;
+  /** Called with OSRM road ETA (minutes) once calculated. */
+  onRouteEta?: (minutes: number | null) => void;
   className?: string;
 }
 
@@ -69,6 +73,7 @@ function LeafletRouteCanvas({
   heightClass,
   interactive,
   onDistance,
+  onRouteEta,
   recenterSignal,
 }: {
   lat: number;
@@ -80,6 +85,7 @@ function LeafletRouteCanvas({
   heightClass: string;
   interactive: boolean;
   onDistance?: (meters: number | null) => void;
+  onRouteEta?: (minutes: number | null) => void;
   recenterSignal: number;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -89,8 +95,13 @@ function LeafletRouteCanvas({
   const routeLayerRef = useRef<Leaflet.Polyline | null>(null);
   const lastRouteKeyRef = useRef<string>("");
   const fittedRef = useRef(false);
+  const onDistanceRef = useRef(onDistance);
+  onDistanceRef.current = onDistance;
+  const onRouteEtaRef = useRef(onRouteEta);
+  onRouteEtaRef.current = onRouteEta;
   // Incremented once async `import("leaflet")` finishes so the sync effect runs immediately.
   const [mapReady, setMapReady] = useState(0);
+  const [tilesLoaded, setTilesLoaded] = useState(false);
 
   const hasOrigin =
     originLat !== null &&
@@ -104,6 +115,7 @@ function LeafletRouteCanvas({
   useEffect(() => {
     let cancelled = false;
     let observer: ResizeObserver | null = null;
+    let fallbackTimer: number | null = null;
 
     async function init() {
       if (!containerRef.current || mapRef.current) return;
@@ -121,25 +133,39 @@ function LeafletRouteCanvas({
         attributionControl: false,
       });
 
-      // OpenStreetMap tiles (free, no API key) with ArcGIS World Street Map fallback on error.
+      // Fast Esri/ArcGIS World Street Map CDN (free, no API key, no watermark)
+      // with automatic OpenStreetMap fallback on error or slow load (>4s).
+      let anyTileLoaded = false;
       let fallbackAdded = false;
+      const addFallback = () => {
+        if (fallbackAdded || cancelled || !mapRef.current) return;
+        fallbackAdded = true;
+        const fb = L.tileLayer(
+          "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+          { maxZoom: 19 },
+        );
+        fb.on("tileload", () => {
+          if (!cancelled) setTilesLoaded(true);
+        });
+        fb.addTo(map);
+      };
+
       const primaryTiles = L.tileLayer(
-        "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
         {
           maxZoom: 19,
         },
       );
-      primaryTiles.on("tileerror", () => {
-        if (fallbackAdded || cancelled || !mapRef.current) return;
-        fallbackAdded = true;
-        L.tileLayer(
-          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-          {
-            maxZoom: 19,
-          },
-        ).addTo(map);
+      primaryTiles.on("tileload", () => {
+        anyTileLoaded = true;
+        if (!cancelled) setTilesLoaded(true);
       });
+      primaryTiles.on("tileerror", addFallback);
       primaryTiles.addTo(map);
+
+      fallbackTimer = window.setTimeout(() => {
+        if (!anyTileLoaded) addFallback();
+      }, 4000);
 
       const destMarker = L.marker([lat, lng], {
         icon: makePinIcon(L, destLabel, "#d97706"),
@@ -161,7 +187,7 @@ function LeafletRouteCanvas({
 
       setTimeout(() => {
         if (!cancelled && mapRef.current) mapRef.current.invalidateSize();
-      }, 120);
+      }, 100);
 
       // Trigger the coordinate/route sync effect now that the Leaflet map exists.
       setMapReady((n) => n + 1);
@@ -171,6 +197,9 @@ function LeafletRouteCanvas({
 
     return () => {
       cancelled = true;
+      if (fallbackTimer !== null) {
+        window.clearTimeout(fallbackTimer);
+      }
       if (observer) {
         observer.disconnect();
         observer = null;
@@ -211,7 +240,8 @@ function LeafletRouteCanvas({
           routeLayerRef.current.remove();
           routeLayerRef.current = null;
         }
-        onDistance?.(null);
+        onDistanceRef.current?.(null);
+        onRouteEtaRef.current?.(null);
         if (!fittedRef.current || recenterSignal > 0) {
           map.setView([lat, lng], 15, { animate: fittedRef.current });
           fittedRef.current = true;
@@ -248,6 +278,7 @@ function LeafletRouteCanvas({
           [lat, lng],
         ];
         let roadMeters = straightDist;
+        let roadMinutes: number | null = null;
         let dashed = true;
 
         // Draw immediate dashed preview while OSRM road route loads.
@@ -258,7 +289,7 @@ function LeafletRouteCanvas({
           opacity: 0.55,
           dashArray: "8 6",
         }).addTo(map);
-        onDistance?.(straightDist);
+        onDistanceRef.current?.(straightDist);
 
         try {
           const url = `https://router.project-osrm.org/route/v1/driving/${originLng},${originLat};${lng},${lat}?overview=full&geometries=geojson`;
@@ -267,6 +298,7 @@ function LeafletRouteCanvas({
             const data = (await res.json()) as {
               routes?: Array<{
                 distance?: number;
+                duration?: number;
                 geometry?: { coordinates?: Array<[number, number]> };
               }>;
             };
@@ -277,6 +309,9 @@ function LeafletRouteCanvas({
               if (typeof first.distance === "number" && first.distance > 0) {
                 roadMeters = first.distance;
               }
+              if (typeof first.duration === "number" && first.duration > 0) {
+                roadMinutes = Math.max(1, Math.round(first.duration / 60));
+              }
               dashed = false;
             }
           }
@@ -285,7 +320,8 @@ function LeafletRouteCanvas({
         }
 
         if (cancelled || !mapRef.current) return;
-        onDistance?.(roadMeters);
+        onDistanceRef.current?.(roadMeters);
+        onRouteEtaRef.current?.(roadMinutes);
 
         if (routeLayerRef.current) {
           routeLayerRef.current.remove();
@@ -313,9 +349,20 @@ function LeafletRouteCanvas({
       cancelled = true;
       controller.abort();
     };
-  }, [mapReady, lat, lng, originLat, originLng, hasOrigin, originLabel, destLabel, recenterSignal, onDistance]);
+  }, [mapReady, lat, lng, originLat, originLng, hasOrigin, originLabel, destLabel, recenterSignal]);
 
-  return <div ref={containerRef} className={`w-full ${heightClass}`} />;
+  return (
+    <div className={`relative w-full ${heightClass}`}>
+      <div ref={containerRef} className="size-full" />
+      {!tilesLoaded && (
+        <div className="pointer-events-none absolute inset-0 z-[350] flex items-end justify-start bg-ink-50/40 p-2.5">
+          <span className="rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-ink-600 shadow-xs ring-1 ring-ink-200">
+            Loading map…
+          </span>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -332,6 +379,8 @@ export function LiveRouteMap({
   heightClass = "h-56",
   directionsUrl,
   modalTitle = "Live route map",
+  waitingHint,
+  onRouteEta,
   className,
 }: LiveRouteMapProps) {
   const [expanded, setExpanded] = useState(false);
@@ -360,15 +409,21 @@ export function LiveRouteMap({
           heightClass={heightClass}
           interactive={false}
           onDistance={setDistanceMeters}
+          onRouteEta={onRouteEta}
           recenterSignal={recenterTick}
         />
 
-        {distanceMeters != null && (
+        {distanceMeters != null ? (
           <span className="pointer-events-none absolute start-2.5 top-2.5 z-[400] inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-xs font-bold text-brand-800 shadow-sm ring-1 ring-ink-200">
             <Navigation className="size-3 text-brand-600" />
             {formatDistance(distanceMeters)}
           </span>
-        )}
+        ) : waitingHint ? (
+          <span className="pointer-events-none absolute start-2.5 top-2.5 z-[400] inline-flex items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-ink-700 shadow-sm ring-1 ring-ink-200">
+            <Navigation className="size-3 text-accent-600" />
+            {waitingHint}
+          </span>
+        ) : null}
 
         <div className="absolute end-2.5 top-2.5 z-[400] flex items-center gap-1.5">
           <button

@@ -45,6 +45,19 @@ export function bookingDisplayStatus(b: { status: CaregiverBookingStatus; visits
   return live.length > 0 && live.every((v) => v.status === "COMPLETED") ? "COMPLETED" : b.status;
 }
 
+/**
+ * Returns the active live visit status (EN_ROUTE / CHECKED_IN / IN_PROGRESS / CHECKED_OUT)
+ * when a booking has a visit currently in progress, so customer list rows never stay stuck
+ * on "Confirmed" while the caregiver is already on the way or providing care.
+ */
+export function bookingActiveVisitStatus(b: { visits: { status: VisitStatus }[] }): VisitStatus | null {
+  const priority: VisitStatus[] = ["IN_PROGRESS", "CHECKED_IN", "EN_ROUTE", "CHECKED_OUT"];
+  for (const s of priority) {
+    if (b.visits.some((v) => v.status === s)) return s;
+  }
+  return null;
+}
+
 /** True when a booking still has visits the cancel route would cancel (REQUESTED/CONFIRMED). */
 export function hasCancellableVisits(b: { status: CaregiverBookingStatus; visits: { status: VisitStatus }[] }): boolean {
   return (b.status === "REQUESTED" || b.status === "CONFIRMED") && b.visits.some((v) => v.status === "REQUESTED" || v.status === "CONFIRMED");

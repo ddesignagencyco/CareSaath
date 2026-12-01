@@ -816,17 +816,34 @@ export class CaregiversService {
       if (!Number.isNaN(parsedDate.getTime())) {
         const dayOfWeek = parsedDate.getUTCDay();
         availabilityFilter = {
-          availabilityRules: {
-            some: {
-              dayOfWeek,
-              startTime: { lte: query.timeWindowStart! },
-              endTime: { gte: query.timeWindowEnd! },
+          OR: [
+            { availabilityRules: { none: {} } },
+            {
+              availabilityRules: {
+                some: {
+                  dayOfWeek,
+                  startTime: { lte: query.timeWindowStart! },
+                  endTime: { gte: query.timeWindowEnd! },
+                },
+              },
             },
-          },
+          ],
           availabilityBlocks: {
             none: {
               startDate: { lte: parsedDate },
               endDate: { gte: parsedDate },
+            },
+          },
+          bookings: {
+            none: {
+              visits: {
+                some: {
+                  scheduledDate: parsedDate,
+                  status: { in: ['CONFIRMED', 'EN_ROUTE', 'CHECKED_IN', 'IN_PROGRESS', 'CHECKED_OUT'] },
+                  timeWindowStart: { lt: query.timeWindowEnd! },
+                  timeWindowEnd: { gt: query.timeWindowStart! },
+                },
+              },
             },
           },
         };

@@ -82,7 +82,7 @@ function WeeklyEditor({ initial }: { initial: Availability }) {
   };
 
   return (
-    <Card>
+    <Card tint={false}>
       <CardHeader
         title={t("title")}
         description={t("description")}
@@ -201,7 +201,7 @@ function BlockedDates({ blocks }: { blocks: Availability["blocks"] }) {
   const remove = useAction((id: string) => availabilityApi.deleteBlock(id), { invalidate: [keys.availability], success: t("removed") });
 
   return (
-    <Card>
+    <Card tint={false}>
       <CardHeader title={t("title")} description={t("description")} />
       <div className="space-y-4 p-5">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -274,7 +274,7 @@ export default function AvailabilityPage() {
         </div>
       )}
       {availability.isError ? (
-        <Card>
+        <Card tint={false}>
           <ErrorState error={availability.error} onRetry={() => availability.refetch()} />
         </Card>
       ) : !a ? (

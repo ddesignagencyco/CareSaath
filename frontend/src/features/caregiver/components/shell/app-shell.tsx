@@ -15,6 +15,7 @@ import { useSidebarCollapsed } from "@shared/lib/use-sidebar-collapsed";
 import { usePermissionPrime } from "@shared/hooks/use-permission-prime";
 import { usePushNotifications } from "@shared/hooks/use-push-notifications";
 import { ProfileMenu } from "@shared/ui/profile-menu";
+import { ThemeToggle } from "@shared/ui/theme-toggle";
 import { PhotoAvatar } from "@/features/caregiver/components/profile-photo";
 import { meApi, notificationsApi, profileApi, visitsApi } from "@/features/caregiver/lib/api/caregiver";
 import { keys } from "@/features/caregiver/lib/api/keys";
@@ -186,7 +187,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Top bar */}
-      <header className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-ink-100 bg-white/90 px-4 backdrop-blur sm:px-6 lg:h-16">
+      <header className="sticky top-0 z-20 flex h-14 items-center gap-2.5 border-b border-ink-100 bg-white/95 px-4 backdrop-blur sm:px-6 lg:h-16">
         <Link href="/caregiver" className="lg:hidden" aria-label={tNav("home")}>
           <LogoMark className="size-8" />
         </Link>
@@ -223,7 +224,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             withCount: (n) => tNav("notificationsNew", { count: n }),
           }}
         />
-        <div className="hidden border-s border-ink-100 ps-2 lg:block">
+        <ThemeToggle />
+        <div className="hidden h-6 w-px bg-ink-200/80 lg:block" aria-hidden />
+        <div className="hidden lg:block">
           <ProfileMenu
             name={name}
             phone={phone}

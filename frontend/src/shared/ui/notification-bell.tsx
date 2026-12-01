@@ -125,11 +125,11 @@ export function NotificationBell({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={unread ? labels.withCount(unread) : labels.idle}
-        className="relative inline-flex size-10 items-center justify-center rounded-xl text-ink-600 transition-colors hover:bg-ink-50 hover:text-ink-900"
+        className="relative inline-flex size-9 items-center justify-center rounded-full border border-ink-200/80 bg-white text-ink-700 transition-colors hover:bg-ink-50 hover:text-ink-900"
       >
-        <Bell className="size-5" />
+        <Bell className="size-[18px]" />
         {unread > 0 && (
-          <span className="tabular absolute -top-0.5 -end-0.5 min-w-[18px] rounded-full bg-danger-600 px-1 text-center text-[10px] leading-[18px] font-bold text-white ring-2 ring-white">
+          <span className="tabular absolute -top-1 -end-1 min-w-[18px] rounded-full bg-danger-600 px-1 text-center text-[10px] leading-[18px] font-bold text-white ring-2 ring-white">
             {unread > 9 ? "9+" : unread}
           </span>
         )}

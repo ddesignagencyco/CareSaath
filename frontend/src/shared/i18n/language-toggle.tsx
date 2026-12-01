@@ -24,7 +24,7 @@ export function LanguageToggle({ className, onChange }: { className?: string; on
       aria-label={t("switchTo", { language: t(next) })}
       title={t("switchTo", { language: t(next) })}
       className={clsx(
-        "inline-flex h-9 items-center gap-1.5 rounded-xl border border-ink-200 bg-white px-3 text-sm font-semibold text-ink-700 shadow-card transition-colors hover:border-brand-300 hover:text-brand-700",
+        "inline-flex h-9 items-center gap-1.5 rounded-full border border-ink-200/80 bg-white px-3 text-xs font-semibold text-ink-700 transition-colors hover:border-brand-300 hover:bg-ink-50 hover:text-brand-700",
         className,
       )}
     >
