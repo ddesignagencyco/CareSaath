@@ -1,8 +1,17 @@
 import clsx from "clsx";
 
-export function Card({ className, children }: { className?: string; children: React.ReactNode }) {
+export function Card({
+  className,
+  children,
+  tint = true,
+}: {
+  className?: string;
+  children: React.ReactNode;
+  /** Set false for semantic alert cards that need their own background. */
+  tint?: boolean;
+}) {
   return (
-    <section className={clsx("rounded-2xl border border-ink-100 bg-white shadow-card", className)}>
+    <section className={clsx("rounded-2xl border border-ink-100 bg-white shadow-card", tint && "cs-tint-card", className)}>
       {children}
     </section>
   );

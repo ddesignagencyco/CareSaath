@@ -105,7 +105,7 @@ export default function VisitsPage() {
     <>
       <PageHeader title={t("title")} description={t("description")} />
       {(onDate ? dated.isError : list.isError) ? (
-        <Card>
+        <Card tint={false}>
           <ErrorState error={(onDate ? dated.error : list.error) as Error} onRetry={() => (onDate ? dated.refetch() : list.refetch())} />
         </Card>
       ) : (

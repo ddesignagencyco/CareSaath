@@ -89,6 +89,34 @@
     "greeting": "{period, select, morning {Good morning} afternoon {Good afternoon} evening {Good evening} other {Welcome}}",
     "greetingNamed": "{period, select, morning {Good morning} afternoon {Good afternoon} evening {Good evening} other {Welcome}}, {name}",
     "subtitle": "Verified nurses and physiotherapists, at home.",
+    "stats": {
+      "active": "Active booking",
+      "upcoming": "Upcoming visits",
+      "patients": "Family members",
+      "addresses": "Saved addresses",
+      "none": "Nothing scheduled",
+      "next": "Next · {day}"
+    },
+    "quickActions": {
+      "title": "Quick actions",
+      "findCare": "Find care",
+      "bookings": "My bookings",
+      "messages": "Messages",
+      "payments": "Payments",
+      "patients": "Family",
+      "addresses": "Addresses"
+    },
+    "careTeam": {
+      "title": "Your care team",
+      "subtitle": "Professionals who have looked after your family.",
+      "empty": "Your care team will appear here after your first booking."
+    },
+    "support": {
+      "title": "Need a hand?",
+      "text": "Message our care team or get urgent help, any time.",
+      "messages": "Message care team",
+      "emergency": "Emergency help"
+    },
     "yourCaregiver": "Your caregiver",
     "track": "Track",
     "firstTime": {
@@ -105,8 +133,10 @@
       "DOCTOR": "Diagnosis and prescriptions"
     },
     "upcomingTitle": "Upcoming visits",
+    "upcomingSubtitle": "Your confirmed visits, all in one place.",
     "allBookings": "All bookings",
     "noUpcoming": "No upcoming visits.",
+    "noUpcomingHint": "Book a verified professional and your next visit will show up here.",
     "findCaregiver": "Find a caregiver",
     "caregiverFallback": "Caregiver",
     "forPatient": "{specialty} · for {patient}"
@@ -114,6 +144,16 @@
   "find": {
     "title": "Find care",
     "description": "Every caregiver here has a license verified by CareSaath.",
+    "eyebrow": "Care, made personal",
+    "heroTitle": "Find care you can trust",
+    "heroText": "Verified caregivers, clear pricing, and visits that fit your family's routine.",
+    "heroImageAlt": "Caregiver supporting an elderly patient at home",
+    "trustVerified": "Licensed & verified",
+    "trustSupport": "Support at every step",
+    "trustPricing": "Clear, upfront pricing",
+    "specialtyLabel": "Type of care",
+    "resultsTitle": "Available caregivers",
+    "viewProfile": "View profile",
     "all": "All",
     "city": "City",
     "allCities": "All cities",

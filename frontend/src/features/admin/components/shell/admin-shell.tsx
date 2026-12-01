@@ -15,7 +15,6 @@ import { session } from "@/features/admin/lib/api/session";
 import { sessionReady, sessionRole, subscribeBootstrap } from "@shared/api/session";
 import { formatPkMobile } from "@shared/lib/phone";
 import { ProfileMenu } from "@shared/ui/profile-menu";
-import { HeaderDatePill } from "@shared/ui/header-date-pill";
 import { ThemeToggle } from "@shared/ui/theme-toggle";
 import { Avatar } from "@shared/ui/misc";
 import { useSidebarCollapsed } from "@shared/lib/use-sidebar-collapsed";
@@ -116,7 +115,6 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             {collapsed ? <PanelLeftOpen className="rtl:-scale-x-100 size-5" /> : <PanelLeftClose className="rtl:-scale-x-100 size-5" />}
           </IconButton>
         </div>
-        <HeaderDatePill scheduleHref="/admin/bookings" scheduleLabel="View bookings" />
         <div className="flex-1" />
         <LanguageToggle />
         <ThemeToggle />

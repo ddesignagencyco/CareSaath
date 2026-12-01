@@ -82,11 +82,11 @@ export default function DisputesPage() {
       </Link>
       <PageHeader title={t("title")} description={t("description")} />
       {disputes.isError ? (
-        <Card>
+        <Card tint={false}>
           <ErrorState error={disputes.error} onRetry={() => disputes.refetch()} />
         </Card>
       ) : disputes.data && disputes.data.items.length === 0 && status === "ALL" && !q.trim() ? (
-        <Card>
+        <Card tint={false}>
           <EmptyState icon={Scale} title={t("emptyTitle")} description={t("emptyHint")} />
         </Card>
       ) : (

@@ -187,7 +187,7 @@ export default function TodayPage() {
                 "flex items-center gap-3.5 rounded-xl border p-3.5 transition-colors",
                 pending.length > 0
                   ? "border-accent-300 bg-accent-50/70 hover:border-accent-400"
-                  : "border-ink-200 bg-ink-25/70 hover:border-brand-300 hover:bg-white",
+                  : "cs-tint-card border-ink-200 bg-white/70 hover:border-brand-300 hover:bg-white",
               )}
             >
               <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent-100 text-accent-700">
@@ -209,7 +209,7 @@ export default function TodayPage() {
 
             <Link
               href="/caregiver/visits"
-              className="flex items-center gap-3.5 rounded-xl border border-ink-200 bg-ink-25/70 p-3.5 transition-colors hover:border-brand-300 hover:bg-white"
+              className="cs-tint-card flex items-center gap-3.5 rounded-xl border border-ink-200 bg-white/70 p-3.5 transition-colors hover:border-brand-300 hover:bg-white"
             >
               <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
                 <Stethoscope className="size-5" />
@@ -235,7 +235,7 @@ export default function TodayPage() {
       </div>
 
       {/* Today's schedule */}
-      <Card>
+      <Card tint={false}>
         <div className="flex items-center justify-between px-5 pt-5 pb-3">
           <h2 className="font-bold text-ink-900">{t("schedule")}</h2>
           <Link href="/caregiver/visits" className="text-sm font-semibold text-brand-700 hover:underline">

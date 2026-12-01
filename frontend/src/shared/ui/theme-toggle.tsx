@@ -1,30 +1,34 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 const STORAGE_KEY = "caresaath.theme";
+const EVENT = "caresaath:theme";
 
 /**
- * Circular bordered theme/contrast toggle matching the CareSaath header icon.
+ * Current theme, read from the attribute the pre-paint script in layout.tsx
+ * sets (saved choice, else the OS preference). Keeping the DOM as the single
+ * source of truth avoids a hydration mismatch and a state write on mount.
+ */
+function subscribe(onChange: () => void) {
+  window.addEventListener(EVENT, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(EVENT, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+
+const readDark = () => document.documentElement.dataset.theme === "dark";
+
+/**
+ * Circular bordered theme toggle matching the CareSaath header icon.
  */
 export function ThemeToggle() {
-  const [dark, setDark] = useState(false);
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved === "dark") {
-        setDark(true);
-        document.documentElement.dataset.theme = "dark";
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+  const dark = useSyncExternalStore(subscribe, readDark, () => false);
 
   function toggle() {
     const next = !dark;
-    setDark(next);
     if (next) {
       document.documentElement.dataset.theme = "dark";
     } else {
@@ -35,12 +39,14 @@ export function ThemeToggle() {
     } catch {
       // ignore storage errors
     }
+    window.dispatchEvent(new Event(EVENT));
   }
 
   return (
     <button
       type="button"
       onClick={toggle}
+      aria-pressed={dark}
       aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
       title={dark ? "Switch to light mode" : "Switch to dark mode"}
       className="inline-flex size-9 items-center justify-center rounded-full border border-ink-200/80 bg-white text-ink-700 transition-colors hover:bg-ink-50 hover:text-ink-900"

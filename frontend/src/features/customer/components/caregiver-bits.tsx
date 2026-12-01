@@ -2,15 +2,28 @@
 
 import { useQueries, useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { BadgeCheck, Briefcase, ChevronRight, MapPin, Star } from "lucide-react";
+import {
+  BadgeCheck,
+  Bandage,
+  Briefcase,
+  ChevronRight,
+  Dumbbell,
+  HeartHandshake,
+  MapPin,
+  Star,
+  Stethoscope,
+  Syringe,
+  UserRound,
+  type LucideIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { formatMoney } from "@shared/lib/format";
 import { useFmt } from "@shared/i18n/use-fmt";
 import { useLabels } from "@shared/i18n/use-labels";
 import { TierBadge } from "@shared/ui/tier-badge";
-import { Avatar } from "@shared/ui/misc";
 import type { CaregiverSearchItem, PublicCaregiver } from "@shared/customer-types";
+import type { Specialty } from "@shared/types";
 import { caregiversApi } from "@/features/customer/lib/api/customer";
 import { keys } from "@/features/customer/lib/api/keys";
 
@@ -51,19 +64,30 @@ export function VerifiedTag({ className }: { className?: string }) {
   );
 }
 
+/**
+ * Photo placeholder: a specialty icon (doctor, nurse, physio…) instead of
+ * initials, so families can tell at a glance who they are looking at.
+ */
+const SPECIALTY_ICON: Record<Specialty, LucideIcon> = {
+  DOCTOR: Stethoscope,
+  NURSING: Syringe,
+  PHYSIOTHERAPY: Dumbbell,
+  POST_SURGERY_CARE: Bandage,
+  ELDERLY_CARE: HeartHandshake,
+};
+
 /** Search result card. */
-export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQuery?: string }) {
-  const t = useTranslations("customerA.bits");
+export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQuery?: string }) {  const t = useTranslations("customerA.bits");
   const L = useLabels();
   const f = useFmt();
   const href = hrefQuery ? `/customer/caregivers/${c.id}?${hrefQuery}` : `/customer/caregivers/${c.id}`;
+  const PhotoIcon = SPECIALTY_ICON[c.specialty] ?? UserRound;
   return (
     <Link
       href={href}
-      className="group flex h-full flex-col rounded-2xl border border-ink-100 bg-white p-5 shadow-card transition-colors hover:border-brand-300"
+      className="cs-tint-card group flex h-full flex-col rounded-2xl border border-ink-100 bg-white p-5 shadow-card transition-colors hover:border-brand-300"
     >
-      <div className="flex items-start gap-3">
-        <Avatar name={c.user.fullName} src={c.photoUrl} size="lg" />
+      <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
           <p className="truncate font-bold text-ink-900">{c.user.fullName}</p>
           <p className="text-sm text-ink-500">{L.specialty(c.specialty)}</p>
@@ -74,6 +98,24 @@ export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQu
           <div className="mt-1.5">
             <Rating average={c.ratingAverage} count={c.ratingCount} />
           </div>
+        </div>
+        <div className="relative size-20 shrink-0 overflow-hidden rounded-[10px] bg-brand-100 sm:size-24">
+          {/* No photo (or a broken one): show the specialty icon, never initials. */}
+          <span aria-hidden className="absolute inset-0 flex items-center justify-center text-brand-700">
+            <PhotoIcon className="size-8 sm:size-9" strokeWidth={1.6} />
+          </span>
+          {c.photoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element -- remote presigned URL, not a static asset
+            <img
+              src={c.photoUrl}
+              alt={c.user.fullName}
+              loading="lazy"
+              onError={(e) => {
+                e.currentTarget.style.display = "none";
+              }}
+              className="absolute inset-0 size-full object-cover"
+            />
+          )}
         </div>
       </div>
       <div className="mt-auto flex items-end justify-between gap-3 pt-4">

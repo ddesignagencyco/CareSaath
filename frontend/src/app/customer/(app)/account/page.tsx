@@ -130,7 +130,7 @@ export default function AccountPage() {
           <NotificationPrefsCard api={{ prefs: notificationsApi.prefs, setPref: notificationsApi.setPref }} />
         </div>
 
-        <Card className="divide-y divide-ink-100 overflow-hidden lg:hidden">
+        <Card tint={false} className="divide-y divide-ink-100 overflow-hidden lg:hidden">
           {MOBILE_LINKS.map(({ href, key, icon: Icon }) => (
             <Link key={href} href={href} className="flex items-center gap-3 px-5 py-4 text-sm font-semibold text-ink-800 hover:bg-ink-25">
               <Icon className="size-5 text-ink-400" />
@@ -142,7 +142,7 @@ export default function AccountPage() {
           ))}
         </Card>
 
-        <Card className="overflow-hidden lg:hidden">
+        <Card tint={false} className="overflow-hidden lg:hidden">
           <button
             type="button"
             onClick={signOut}

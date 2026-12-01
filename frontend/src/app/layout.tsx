@@ -31,9 +31,16 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${jakarta.variable} ${urdu.variable} h-full antialiased`}>
+    <html lang="en" className={`${jakarta.variable} ${urdu.variable} h-full antialiased`} suppressHydrationWarning>
       {/* suppressHydrationWarning: browser extensions inject attributes on <body> */}
       <body className="min-h-full" suppressHydrationWarning>
+        {/* Apply the saved/OS theme before paint so there is no light flash. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "try{var t=localStorage.getItem('caresaath.theme');var d=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches);if(d)document.documentElement.dataset.theme='dark';}catch(e){}",
+          }}
+        />
         <Splash />
         <SessionBootstrap />
         <AppProviders>{children}</AppProviders>

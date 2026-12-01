@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 import { saveBlob } from "@shared/api/http";
 import { useAction } from "@shared/api/use-action";
@@ -84,6 +84,7 @@ function pickPrimaryVisit(visits: Visit[]): Visit | undefined {
 
 export default function BookingDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const search = useSearchParams();
   const t = useTranslations("customerB.booking");
   const tv = useTranslations("customerB.visit");
   const tc = useTranslations("common.actions");
@@ -99,7 +100,8 @@ export default function BookingDetailPage() {
   });
   const b = booking.data;
 
-  const [selectedVisitId, setSelectedVisitId] = useState<string | null>(null);
+  // Visit links land here with ?visit=<id> so the exact visit stays selected.
+  const [selectedVisitId, setSelectedVisitId] = useState<string | null>(() => search.get("visit"));
   const activeVisitSummary =
     (selectedVisitId ? b?.visits.find((v) => v.id === selectedVisitId) : undefined) ??
     (b ? pickPrimaryVisit(b.visits) : undefined);
@@ -192,7 +194,7 @@ export default function BookingDetailPage() {
       ) : (
         <>
           {/* Unified Hero Card */}
-          <section className="rounded-2xl bg-white p-5 shadow-card ring-1 ring-ink-100">
+          <section className="cs-tint-card rounded-2xl bg-white p-5 shadow-card ring-1 ring-ink-100">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex min-w-0 items-center gap-3.5">
                 {c ? (
@@ -596,7 +598,7 @@ export default function BookingDetailPage() {
               </Card>
 
               {visitDisputes.length > 0 && v && (
-                <Card>
+                <Card tint={false}>
                   <CardHeader title={tv("disputesTitle")} />
                   <CardBody>
                     <DisputeItems disputes={visitDisputes} userId={v.booking.customerId} />
@@ -605,7 +607,7 @@ export default function BookingDetailPage() {
               )}
 
               {v && v.statusHistory.length > 0 && (
-                <Card>
+                <Card tint={false}>
                   <CardHeader title={tv("updates")} />
                   <CardBody>
                     <ol className="relative space-y-3 border-s-2 border-ink-100 ps-5">
@@ -622,7 +624,7 @@ export default function BookingDetailPage() {
               )}
 
               {activeVisitId && (
-                <Card className="divide-y divide-ink-100 overflow-hidden">
+                <Card tint={false} className="divide-y divide-ink-100 overflow-hidden">
                   <a href="tel:1122" className="flex w-full items-center gap-3 px-5 py-3.5 text-start text-sm font-semibold text-ink-700 hover:bg-ink-50">
                     <Phone className="size-4 text-danger-600" /> {tv("call1122")}
                   </a>

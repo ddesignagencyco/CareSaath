@@ -53,7 +53,7 @@ export default function MorePage() {
         </div>
       </Card>
 
-      <Card className="divide-y divide-ink-100 overflow-hidden">
+      <Card tint={false} className="divide-y divide-ink-100 overflow-hidden">
         {SECONDARY.map(({ href, labelKey, icon: Icon }) => (
           <Link key={href} href={href} className="flex items-center gap-3 px-5 py-4 text-sm font-semibold text-ink-800 hover:bg-ink-25">
             <Icon className="size-5 text-ink-400" />
@@ -82,7 +82,7 @@ export default function MorePage() {
 
       <NotificationPrefsCard api={{ prefs: notificationsApi.prefs, setPref: notificationsApi.setPref }} />
 
-      <Card className="divide-y divide-ink-100 overflow-hidden">
+      <Card tint={false} className="divide-y divide-ink-100 overflow-hidden">
         <button onClick={signOut} className="flex w-full items-center gap-3 px-5 py-4 text-start text-sm font-semibold text-danger-600 hover:bg-danger-50">
           <LogOut className="size-5" /> {tc("actions.signOut")}
         </button>

@@ -4,6 +4,8 @@
  * Accent: marigold (warmth, family) — used sparingly for highlights.
  * Ink: green-tinted neutrals so greys sit comfortably next to the teal.
  */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 @theme inline {
   --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
   --font-nastaliq: var(--font-urdu), serif;
@@ -66,6 +68,465 @@
 
 :root {
   color-scheme: light;
+}
+
+/*
+ * ── Dark theme ───────────────────────────────────────────────────────────────
+ * The screens are authored light-first with the ink/brand/accent utilities
+ * below. Dark mode re-maps those surface/text/border tokens instead of
+ * inverting the whole page: the old `filter: invert()` trick washed out
+ * photos, maps and the brand teal, and inverted every image on the site.
+ *
+ * Deliberately left alone:
+ *   - brand fills (bg-brand-600 and darker) and the white text on them
+ *   - translucent white glass used on the dark hero (bg-white/10 … /30)
+ *   - text-ink-50 / text-ink-100, which only ever sit on dark surfaces
+ */
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  --cs-page: #0a100f;
+  --cs-surface: #151d1b;
+  --cs-surface-2: #1c2624;
+  --cs-surface-3: #26322f;
+  --cs-border: #2c3a36;
+  --cs-border-strong: #3c4b47;
+  --cs-fg: #f3f9f7;
+  --cs-fg-2: #e3ece9;
+  --cs-fg-3: #ccd8d4;
+  --cs-fg-4: #b0bdb9;
+  --cs-fg-5: #98a6a2;
+  --cs-fg-6: #808e8a;
+
+  scrollbar-color: #3a4744 transparent;
+}
+
+html[data-theme="dark"] body {
+  background: var(--cs-page);
+  color: var(--cs-fg);
+}
+
+/* Surfaces */
+html[data-theme="dark"] :where(.bg-white, .bg-ink-0) {
+  background-color: var(--cs-surface);
+}
+html[data-theme="dark"] :where(.bg-ink-25) {
+  background-color: var(--cs-page);
+}
+html[data-theme="dark"] :where(.bg-ink-50) {
+  background-color: var(--cs-surface-2);
+}
+html[data-theme="dark"] :where(.bg-ink-100) {
+  background-color: var(--cs-surface-3);
+}
+html[data-theme="dark"] :where(.bg-ink-200) {
+  background-color: #2b3733;
+}
+
+/* Tinted surfaces */
+html[data-theme="dark"] :where(.bg-brand-50) {
+  background-color: #12332d;
+}
+html[data-theme="dark"] :where(.bg-brand-100) {
+  background-color: #17423a;
+}
+html[data-theme="dark"] :where(.bg-accent-50) {
+  background-color: #2b2313;
+}
+html[data-theme="dark"] :where(.bg-accent-100) {
+  background-color: #33290f;
+}
+html[data-theme="dark"] :where(.bg-success-50) {
+  background-color: #10261a;
+}
+html[data-theme="dark"] :where(.bg-warning-50) {
+  background-color: #2a2212;
+}
+html[data-theme="dark"] :where(.bg-danger-50) {
+  background-color: #2b1717;
+}
+html[data-theme="dark"] :where(.bg-info-50) {
+  background-color: #14202e;
+}
+
+/* Text */
+html[data-theme="dark"] :where(.text-ink-900) {
+  color: var(--cs-fg);
+}
+html[data-theme="dark"] :where(.text-ink-800) {
+  color: var(--cs-fg-2);
+}
+html[data-theme="dark"] :where(.text-ink-700) {
+  color: var(--cs-fg-3);
+}
+html[data-theme="dark"] :where(.text-ink-600) {
+  color: var(--cs-fg-4);
+}
+html[data-theme="dark"] :where(.text-ink-500) {
+  color: var(--cs-fg-5);
+}
+html[data-theme="dark"] :where(.text-ink-400) {
+  color: #8f9d99;
+}
+html[data-theme="dark"] :where(.text-ink-300) {
+  color: #a6b4b0;
+}
+html[data-theme="dark"] :where(.text-ink-200) {
+  color: #66746f;
+}
+html[data-theme="dark"] :where(.fill-ink-100) {
+  fill: #343f3b;
+}
+
+html[data-theme="dark"] :where(.text-brand-400) {
+  color: #43a89a;
+}
+html[data-theme="dark"] :where(.text-brand-500) {
+  color: #3ab3a1;
+}
+html[data-theme="dark"] :where(.text-brand-600) {
+  color: #4ab9a8;
+}
+html[data-theme="dark"] :where(.text-brand-700) {
+  color: #6fcabb;
+}
+html[data-theme="dark"] :where(.text-brand-800) {
+  color: #98dfd3;
+}
+html[data-theme="dark"] :where(.text-brand-900) {
+  color: #c3eee7;
+}
+
+html[data-theme="dark"] :where(.text-danger-600) {
+  color: #f87171;
+}
+html[data-theme="dark"] :where(.text-danger-700) {
+  color: #fca5a5;
+}
+html[data-theme="dark"] :where(.text-success-600) {
+  color: #34d399;
+}
+html[data-theme="dark"] :where(.text-success-700) {
+  color: #6ee7b7;
+}
+html[data-theme="dark"] :where(.text-warning-600) {
+  color: #fbbf24;
+}
+html[data-theme="dark"] :where(.text-warning-700) {
+  color: #fcd34d;
+}
+html[data-theme="dark"] :where(.text-accent-600) {
+  color: #f5b544;
+}
+html[data-theme="dark"] :where(.text-accent-700) {
+  color: #f8c979;
+}
+html[data-theme="dark"] :where(.text-info-600) {
+  color: #60a5fa;
+}
+html[data-theme="dark"] :where(.text-info-700) {
+  color: #93c5fd;
+}
+
+/* Borders, rings, dividers */
+html[data-theme="dark"] :where(.border-ink-100) {
+  border-color: var(--cs-border);
+}
+html[data-theme="dark"] :where(.border-ink-200) {
+  border-color: var(--cs-border-strong);
+}
+html[data-theme="dark"] :where(.border-ink-300) {
+  border-color: #3e4b47;
+}
+html[data-theme="dark"] :where(.border-brand-50) {
+  border-color: #1b3430;
+}
+html[data-theme="dark"] :where(.border-brand-100) {
+  border-color: #1d3b36;
+}
+html[data-theme="dark"] :where(.border-brand-200) {
+  border-color: #21504a;
+}
+html[data-theme="dark"] :where(.border-brand-300) {
+  border-color: #2a6259;
+}
+html[data-theme="dark"] :where(.border-brand-400) {
+  border-color: #317469;
+}
+html[data-theme="dark"] :where(.border-danger-200) {
+  border-color: #4a2323;
+}
+html[data-theme="dark"] :where(.border-danger-300) {
+  border-color: #632c2c;
+}
+html[data-theme="dark"] :where(.border-warning-200) {
+  border-color: #4a3a17;
+}
+html[data-theme="dark"] :where(.border-accent-200) {
+  border-color: #4a3a17;
+}
+html[data-theme="dark"] :where(.border-accent-300) {
+  border-color: #5c4619;
+}
+html[data-theme="dark"] :where(.border-accent-400) {
+  border-color: #6e5520;
+}
+html[data-theme="dark"] :where(.border-accent-400\/30) {
+  border-color: rgb(245 181 68 / 0.25);
+}
+html[data-theme="dark"] :where(.border-success-200) {
+  border-color: #1f4030;
+}
+html[data-theme="dark"] :where(.border-white) {
+  border-color: var(--cs-surface);
+}
+html[data-theme="dark"] :where(.ring-white) {
+  --tw-ring-color: var(--cs-surface);
+}
+
+html[data-theme="dark"] :where(.ring-ink-100) {
+  --tw-ring-color: var(--cs-border);
+}
+html[data-theme="dark"] :where(.ring-ink-200) {
+  --tw-ring-color: var(--cs-border-strong);
+}
+
+html[data-theme="dark"] .divide-ink-100 > :not(:last-child),
+html[data-theme="dark"] .divide-ink-200 > :not(:last-child) {
+  border-color: var(--cs-border);
+}
+
+/* Translucent panels (header bars, glass cards) */
+html[data-theme="dark"] :where(.bg-white\/95) {
+  background-color: color-mix(in srgb, var(--cs-surface) 95%, transparent);
+}
+html[data-theme="dark"] :where(.bg-white\/90) {
+  background-color: color-mix(in srgb, var(--cs-surface) 90%, transparent);
+}
+html[data-theme="dark"] :where(.bg-white\/85) {
+  background-color: color-mix(in srgb, var(--cs-surface) 85%, transparent);
+}
+html[data-theme="dark"] :where(.bg-white\/80) {
+  background-color: color-mix(in srgb, var(--cs-surface) 80%, transparent);
+}
+html[data-theme="dark"] :where(.bg-white\/70) {
+  background-color: color-mix(in srgb, var(--cs-surface) 70%, transparent);
+}
+html[data-theme="dark"] :where(.bg-ink-25\/80) {
+  background-color: color-mix(in srgb, var(--cs-page) 80%, transparent);
+}
+html[data-theme="dark"] :where(.bg-ink-25\/70) {
+  background-color: color-mix(in srgb, var(--cs-page) 70%, transparent);
+}
+html[data-theme="dark"] :where(.bg-ink-25\/60) {
+  background-color: color-mix(in srgb, var(--cs-page) 60%, transparent);
+}
+html[data-theme="dark"] :where(.bg-ink-25\/50) {
+  background-color: color-mix(in srgb, var(--cs-page) 50%, transparent);
+}
+html[data-theme="dark"] :where(.bg-ink-50\/80) {
+  background-color: color-mix(in srgb, var(--cs-surface-2) 80%, transparent);
+}
+html[data-theme="dark"] :where(.bg-ink-50\/40) {
+  background-color: color-mix(in srgb, var(--cs-surface-2) 40%, transparent);
+}
+html[data-theme="dark"] :where(.bg-ink-100\/80) {
+  background-color: color-mix(in srgb, var(--cs-surface-3) 80%, transparent);
+}
+html[data-theme="dark"] :where(.bg-ink-100\/70) {
+  background-color: color-mix(in srgb, var(--cs-surface-3) 70%, transparent);
+}
+html[data-theme="dark"] :where(.bg-ink-200\/80) {
+  background-color: color-mix(in srgb, #2b3733 80%, transparent);
+}
+
+html[data-theme="dark"] :where(.border-ink-200\/80) {
+  border-color: color-mix(in srgb, var(--cs-border-strong) 80%, transparent);
+}
+html[data-theme="dark"] :where(.border-ink-200\/70) {
+  border-color: color-mix(in srgb, var(--cs-border-strong) 70%, transparent);
+}
+html[data-theme="dark"] :where(.border-ink-100\/80) {
+  border-color: color-mix(in srgb, var(--cs-border) 80%, transparent);
+}
+html[data-theme="dark"] :where(.border-ink-100\/70) {
+  border-color: color-mix(in srgb, var(--cs-border) 70%, transparent);
+}
+html[data-theme="dark"] :where(.ring-ink-200\/80) {
+  --tw-ring-color: color-mix(in srgb, var(--cs-border-strong) 80%, transparent);
+}
+html[data-theme="dark"] :where(.ring-ink-200\/70) {
+  --tw-ring-color: color-mix(in srgb, var(--cs-border-strong) 70%, transparent);
+}
+
+/* Tinted alpha surfaces/chips used inside cards and sheets */
+html[data-theme="dark"] :where(.bg-brand-50\/80, .bg-brand-50\/70, .bg-brand-50\/60, .bg-brand-50\/50, .bg-brand-50\/40) {
+  background-color: color-mix(in srgb, #17423a 78%, transparent);
+}
+html[data-theme="dark"] :where(.bg-brand-100\/80) {
+  background-color: color-mix(in srgb, #1b4a41 80%, transparent);
+}
+html[data-theme="dark"] :where(.bg-accent-50\/70, .bg-accent-50\/50) {
+  background-color: color-mix(in srgb, #33290f 72%, transparent);
+}
+html[data-theme="dark"] :where(.bg-danger-50\/70, .bg-danger-50\/50, .bg-danger-50\/40) {
+  background-color: color-mix(in srgb, #2b1717 72%, transparent);
+}
+html[data-theme="dark"] :where(.bg-ink-300) {
+  background-color: #33403c;
+}
+html[data-theme="dark"] :where(.bg-ink-400) {
+  background-color: #46544f;
+}
+
+html[data-theme="dark"] :where(.border-danger-100) {
+  border-color: #3a1f1f;
+}
+html[data-theme="dark"] :where(.border-brand-200\/70) {
+  border-color: color-mix(in srgb, #21504a 70%, transparent);
+}
+html[data-theme="dark"] :where(.ring-brand-100) {
+  --tw-ring-color: #1d3b36;
+}
+html[data-theme="dark"] :where(.ring-brand-200) {
+  --tw-ring-color: #21504a;
+}
+html[data-theme="dark"] :where(.ring-accent-100) {
+  --tw-ring-color: #3a2f18;
+}
+html[data-theme="dark"] :where(.ring-accent-400\/30) {
+  --tw-ring-color: rgb(245 181 68 / 0.25);
+}
+html[data-theme="dark"] :where(.ring-success-200) {
+  --tw-ring-color: #1f4030;
+}
+
+html[data-theme="dark"] :where(.text-danger-800) {
+  color: #fecaca;
+}
+html[data-theme="dark"] :where(.text-danger-900) {
+  color: #fee2e2;
+}
+html[data-theme="dark"] :where(.text-success-800) {
+  color: #a7f3d0;
+}
+html[data-theme="dark"] :where(.text-warning-800) {
+  color: #fde68a;
+}
+
+/* Placeholders */
+html[data-theme="dark"] :where(.placeholder\:text-ink-400)::placeholder {
+  color: var(--cs-fg-6);
+}
+html[data-theme="dark"] :where(.placeholder\:text-ink-500)::placeholder {
+  color: var(--cs-fg-5);
+}
+
+/* Elevation reads as depth, not as a grey wash */
+html[data-theme="dark"] .shadow-card {
+  --tw-shadow: 0 1px 2px var(--tw-shadow-color, rgb(0 0 0 / 0.55)), 0 1px 3px var(--tw-shadow-color, rgb(0 0 0 / 0.4));
+}
+html[data-theme="dark"] .shadow-pop {
+  --tw-shadow: 0 10px 30px -10px var(--tw-shadow-color, rgb(0 0 0 / 0.7)), 0 4px 10px -4px var(--tw-shadow-color, rgb(0 0 0 / 0.5));
+}
+
+/* Interactive states (the base remaps above are deliberately low-specificity) */
+@media (hover: hover) {
+  html[data-theme="dark"] .hover\:bg-ink-50:hover,
+  html[data-theme="dark"] .hover\:bg-ink-25:hover {
+    background-color: var(--cs-surface-2);
+  }
+  html[data-theme="dark"] .hover\:bg-ink-100:hover,
+  html[data-theme="dark"] .hover\:bg-ink-100\/70:hover {
+    background-color: var(--cs-surface-3);
+  }
+  html[data-theme="dark"] .hover\:bg-white:hover {
+    background-color: var(--cs-surface-2);
+  }
+  html[data-theme="dark"] .hover\:bg-brand-50:hover,
+  html[data-theme="dark"] .hover\:bg-brand-50\/40:hover,
+  html[data-theme="dark"] .hover\:bg-brand-100:hover {
+    background-color: #1b463e;
+  }
+  html[data-theme="dark"] .hover\:bg-danger-50:hover {
+    background-color: #35201f;
+  }
+  html[data-theme="dark"] .hover\:bg-danger-100\/50:hover,
+  html[data-theme="dark"] .hover\:bg-danger-100\/60:hover {
+    background-color: #3a2222;
+  }
+  html[data-theme="dark"] .hover\:border-accent-400:hover {
+    border-color: #7d6124;
+  }
+  html[data-theme="dark"] .hover\:text-danger-700:hover {
+    color: #fca5a5;
+  }
+  html[data-theme="dark"] .hover\:text-danger-800:hover {
+    color: #fecaca;
+  }
+  html[data-theme="dark"] .group:hover .group-hover\:text-brand-600 {
+    color: #4ab9a8;
+  }
+  html[data-theme="dark"] .group:hover .group-hover\:text-ink-600 {
+    color: var(--cs-fg-4);
+  }
+  html[data-theme="dark"] .hover\:text-ink-900:hover {
+    color: var(--cs-fg);
+  }
+  html[data-theme="dark"] .hover\:text-ink-700:hover {
+    color: var(--cs-fg-3);
+  }
+  html[data-theme="dark"] .hover\:text-ink-600:hover {
+    color: var(--cs-fg-4);
+  }
+  html[data-theme="dark"] .hover\:text-brand-700:hover {
+    color: #6fcabb;
+  }
+  html[data-theme="dark"] .hover\:text-brand-800:hover {
+    color: #98dfd3;
+  }
+  html[data-theme="dark"] .hover\:text-brand-900:hover {
+    color: #c3eee7;
+  }
+  html[data-theme="dark"] .hover\:text-danger-600:hover {
+    color: #f87171;
+  }
+  html[data-theme="dark"] .hover\:border-ink-200:hover {
+    border-color: var(--cs-border-strong);
+  }
+  html[data-theme="dark"] .hover\:border-ink-300:hover {
+    border-color: #3e4b47;
+  }
+  html[data-theme="dark"] .hover\:border-brand-200:hover,
+  html[data-theme="dark"] .hover\:border-brand-300:hover {
+    border-color: #2a6259;
+  }
+  /* Same for the focus-visible / focus variants on inputs and menu items. */
+  html[data-theme="dark"] .focus\:bg-ink-50:focus {
+    background-color: var(--cs-surface-2);
+  }
+  html[data-theme="dark"] .focus\:text-ink-900:focus {
+    color: var(--cs-fg);
+  }
+}
+
+/* Disabled controls must not flash a light fill */
+html[data-theme="dark"] .disabled\:bg-ink-50:disabled {
+  background-color: var(--cs-surface-2);
+}
+html[data-theme="dark"] .disabled\:text-ink-500:disabled {
+  color: var(--cs-fg-5);
+}
+html[data-theme="dark"] .focus-visible\:bg-brand-50\/60:focus-visible {
+  background-color: #1b463e;
+}
+
+/* Leaflet: invert the tiles only so the map joins the dark UI. */
+html[data-theme="dark"] .leaflet-container {
+  background: var(--cs-surface-2);
+}
+html[data-theme="dark"] .leaflet-container .leaflet-tile {
+  filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.92) saturate(0.75);
 }
 
 body {
@@ -276,6 +737,28 @@ html[lang="ur"] button {
   inset: 0;
   border-radius: 9999px;
   border: 1.5px solid var(--color-accent-400);
+}
+
+/*
+ * Soft teal wash used on dashboard cards. Transparent stops keep the card's own
+ * background colour visible, so it layers cleanly over white, tinted or dark
+ * surfaces instead of painting an opaque block.
+ */
+.cs-tint-card {
+  background-image: linear-gradient(
+    135deg,
+    rgb(237 248 246 / 0.95) 0%,
+    rgb(237 248 246 / 0.55) 28%,
+    transparent 60%
+  );
+}
+html[data-theme="dark"] .cs-tint-card {
+  background-image: linear-gradient(
+    135deg,
+    rgb(28 74 66 / 0.62) 0%,
+    rgb(21 50 45 / 0.38) 30%,
+    transparent 64%
+  );
 }
 
 /* Faint grid wash behind the dark hero. */

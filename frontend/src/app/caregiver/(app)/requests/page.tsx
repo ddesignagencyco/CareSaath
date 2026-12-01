@@ -283,15 +283,15 @@ export default function RequestsPage() {
 
       {tab === "pending" ? (
         pending.isError ? (
-          <Card>
+          <Card tint={false}>
             <ErrorState error={pending.error} onRetry={() => pending.refetch()} />
           </Card>
         ) : !pending.data ? (
-          <Card>
+          <Card tint={false}>
             <TableSkeleton rows={3} />
           </Card>
         ) : items.length === 0 ? (
-          <Card>
+          <Card tint={false}>
             <EmptyState icon={Inbox} title={t("caughtUp")} description={t("caughtUpHint")} />
           </Card>
         ) : (
@@ -302,7 +302,7 @@ export default function RequestsPage() {
           </div>
         )
       ) : all.data && history.length === 0 ? (
-        <Card>
+        <Card tint={false}>
           <EmptyState icon={Inbox} title={t("noResponses")} />
         </Card>
       ) : (

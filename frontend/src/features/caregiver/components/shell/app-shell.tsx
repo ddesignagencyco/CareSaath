@@ -15,7 +15,6 @@ import { useSidebarCollapsed } from "@shared/lib/use-sidebar-collapsed";
 import { usePermissionPrime } from "@shared/hooks/use-permission-prime";
 import { usePushNotifications } from "@shared/hooks/use-push-notifications";
 import { ProfileMenu } from "@shared/ui/profile-menu";
-import { HeaderDatePill } from "@shared/ui/header-date-pill";
 import { ThemeToggle } from "@shared/ui/theme-toggle";
 import { PhotoAvatar } from "@/features/caregiver/components/profile-photo";
 import { meApi, notificationsApi, profileApi, visitsApi } from "@/features/caregiver/lib/api/caregiver";
@@ -201,7 +200,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {collapsed ? <PanelLeftOpen className="rtl:-scale-x-100 size-5" /> : <PanelLeftClose className="rtl:-scale-x-100 size-5" />}
           </IconButton>
         </div>
-        <HeaderDatePill scheduleHref="/caregiver/visits" scheduleLabel="View visits" />
         <div className="flex-1" />
         <LanguageToggle onChange={(l) => meApi.update({ preferredLanguage: l === "ur" ? "UR" : "EN" }).catch(() => undefined)} />
         <NotificationBell

@@ -89,6 +89,34 @@
     "greeting": "{period, select, morning {صبح بخیر} afternoon {السلام علیکم} evening {شام بخیر} other {خوش آمدید}}",
     "greetingNamed": "{period, select, morning {صبح بخیر} afternoon {السلام علیکم} evening {شام بخیر} other {خوش آمدید}}، {name}",
     "subtitle": "تصدیق شدہ نرسیں اور فزیوتھراپسٹ، آپ کے گھر پر۔",
+    "stats": {
+      "active": "فعال بکنگ",
+      "upcoming": "آنے والے وزٹ",
+      "patients": "خاندان کے افراد",
+      "addresses": "محفوظ پتے",
+      "none": "کچھ شیڈول نہیں",
+      "next": "اگلا · {day}"
+    },
+    "quickActions": {
+      "title": "فوری کام",
+      "findCare": "دیکھ بھال تلاش کریں",
+      "bookings": "میری بکنگز",
+      "messages": "پیغامات",
+      "payments": "ادائیگیاں",
+      "patients": "خاندان",
+      "addresses": "پتے"
+    },
+    "careTeam": {
+      "title": "آپ کی کیئر ٹیم",
+      "subtitle": "وہ پیشہ ور جنہوں نے آپ کے خاندان کا خیال رکھا۔",
+      "empty": "پہلی بکنگ کے بعد آپ کی کیئر ٹیم یہاں نظر آئے گی۔"
+    },
+    "support": {
+      "title": "مدد چاہیے؟",
+      "text": "ہماری کیئر ٹیم کو پیغام بھیجیں یا کسی بھی وقت ہنگامی مدد لیں۔",
+      "messages": "کیئر ٹیم کو پیغام",
+      "emergency": "ہنگامی مدد"
+    },
     "yourCaregiver": "آپ کا کیئرگیور",
     "track": "دیکھیں",
     "firstTime": {
@@ -105,8 +133,10 @@
       "DOCTOR": "تشخیص اور نسخے"
     },
     "upcomingTitle": "آنے والے وزٹ",
+    "upcomingSubtitle": "آپ کے تصدیق شدہ وزٹ، ایک ہی جگہ۔",
     "allBookings": "تمام بکنگز",
     "noUpcoming": "کوئی آنے والا وزٹ نہیں۔",
+    "noUpcomingHint": "تصدیق شدہ پیشہ ور بک کریں، آپ کا اگلا وزٹ یہاں نظر آئے گا۔",
     "findCaregiver": "کیئرگیور تلاش کریں",
     "caregiverFallback": "کیئرگیور",
     "forPatient": "{specialty} · {patient} کے لیے"
@@ -114,6 +144,16 @@
   "find": {
     "title": "کیئرگیور تلاش کریں",
     "description": "یہاں ہر کیئرگیور کا لائسنس CareSaath نے تصدیق کیا ہے۔",
+    "eyebrow": "ذاتی نگہداشت",
+    "heroTitle": "ایسی نگہداشت تلاش کریں جس پر بھروسہ ہو",
+    "heroText": "تصدیق شدہ کیئرگیور، واضح قیمتیں، اور آپ کے خاندان کے معمول کے مطابق وزٹ۔",
+    "heroImageAlt": "گھر میں ایک کیئرگیور بزرگ مریض کی مدد کر رہی ہیں",
+    "trustVerified": "لائسنس یافتہ اور تصدیق شدہ",
+    "trustSupport": "ہر قدم پر معاونت",
+    "trustPricing": "شفاف اور واضح قیمتیں",
+    "specialtyLabel": "نگہداشت کی قسم",
+    "resultsTitle": "دستیاب کیئرگیورز",
+    "viewProfile": "پروفائل دیکھیں",
     "all": "سب",
     "city": "شہر",
     "allCities": "تمام شہر",

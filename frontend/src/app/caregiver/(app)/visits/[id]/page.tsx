@@ -156,7 +156,7 @@ export default function VisitDetailPage() {
       ) : (
         <>
           {/* Unified Hero Card */}
-          <section className="rounded-2xl bg-white p-5 shadow-card ring-1 ring-ink-100">
+          <section className="cs-tint-card rounded-2xl bg-white p-5 shadow-card ring-1 ring-ink-100">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex min-w-0 items-center gap-3.5">
                 <Avatar name={patientName} size="lg" />
@@ -462,7 +462,7 @@ export default function VisitDetailPage() {
               </Card>
 
               {otherVisits.length > 0 && (
-                <Card>
+                <Card tint={false}>
                   <CardHeader title={t("historyTitle")} description={t("historyHint")} />
                   <CardBody>
                     <ul className="divide-y divide-ink-100">
@@ -491,7 +491,7 @@ export default function VisitDetailPage() {
               )}
 
               {history.length > 0 && (
-                <Card>
+                <Card tint={false}>
                   <CardHeader title={t("timeline")} />
                   <CardBody>
                     <ol className="relative space-y-3 border-s-2 border-ink-100 ps-5">
@@ -507,7 +507,7 @@ export default function VisitDetailPage() {
                 </Card>
               )}
 
-              <Card className="divide-y divide-ink-100 overflow-hidden">
+              <Card tint={false} className="divide-y divide-ink-100 overflow-hidden">
                 <button onClick={() => setDialog("report")} className="flex w-full items-center gap-3 px-5 py-3.5 text-start text-sm font-semibold text-ink-700 hover:bg-ink-50">
                   <FileWarning className="size-4 text-warning-600" /> {t("reportIssue")}
                 </button>

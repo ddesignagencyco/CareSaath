@@ -166,11 +166,11 @@ export default function BookingsPage() {
     <>
       <PageHeader title={t("title")} description={t("description")} />
       {list.isError ? (
-        <Card>
+        <Card tint={false}>
           <ErrorState error={list.error} onRetry={() => list.refetch()} />
         </Card>
       ) : list.data && data.length === 0 && group === "all" && !q.trim() ? (
-        <Card>
+        <Card tint={false}>
           <EmptyState icon={CalendarCheck2} title={t("emptyActive")} description={t("emptyHint")} />
           <div className="-mt-8 pb-8 text-center">
             <Link href="/customer/caregivers" className="text-sm font-semibold text-brand-700 hover:underline">

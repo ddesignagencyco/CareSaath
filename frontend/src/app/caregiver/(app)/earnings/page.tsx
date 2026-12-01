@@ -247,7 +247,7 @@ export default function EarningsPage() {
       <PageHeader title={t("title")} description={t("description")} />
 
       {earnings.isError ? (
-        <Card>
+        <Card tint={false}>
           <ErrorState error={earnings.error} onRetry={() => earnings.refetch()} />
         </Card>
       ) : (
@@ -289,7 +289,7 @@ export default function EarningsPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.3fr_1fr]">
-            <Card>
+            <Card tint={false}>
               <CardHeader title={t("history.title")} />
               {payouts.isError ? (
                 <ErrorState error={payouts.error} onRetry={() => payouts.refetch()} />
@@ -306,7 +306,7 @@ export default function EarningsPage() {
               )}
             </Card>
 
-            <Card>
+            <Card tint={false}>
               <CardHeader
                 title={t("accounts.title")}
                 action={

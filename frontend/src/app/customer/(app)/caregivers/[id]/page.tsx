@@ -135,7 +135,7 @@ export default function CaregiverProfilePage() {
               )}
             </Card>
 
-            <Card>
+            <Card tint={false}>
               <CardHeader title={t("weeklyHours")} description={t("weeklyHoursHint")} />
               <CardBody>
                 <ul className="divide-y divide-ink-100">
@@ -190,7 +190,7 @@ export default function CaregiverProfilePage() {
               </CardBody>
             </Card>
 
-            <Card>
+            <Card tint={false}>
               <CardHeader title={t("recentVisitsTitle")} description={t("recentVisitsHint")} />
               <CardBody>
                 {!bookings.data ? (
@@ -208,7 +208,7 @@ export default function CaregiverProfilePage() {
                     {recentVisits.map((v) => (
                       <li key={v.id}>
                         <Link
-                          href={`/customer/visits/${v.id}`}
+                          href={`/customer/bookings/${v.bookingId}?visit=${v.id}`}
                           className="-mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-2.5 hover:bg-ink-50"
                         >
                           <div className="min-w-0">

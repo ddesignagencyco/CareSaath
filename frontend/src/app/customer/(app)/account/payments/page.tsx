@@ -205,11 +205,11 @@ export default function PaymentsPage() {
       </Link>
       <PageHeader title={t("title")} description={t("description")} />
       {list.isError ? (
-        <Card>
+        <Card tint={false}>
           <ErrorState error={list.error} onRetry={() => list.refetch()} />
         </Card>
       ) : list.data && list.data.items.length === 0 && status === "ALL" && !q.trim() ? (
-        <Card>
+        <Card tint={false}>
           <EmptyState icon={Wallet} title={t("emptyTitle")} description={t("emptyHint")} />
         </Card>
       ) : (

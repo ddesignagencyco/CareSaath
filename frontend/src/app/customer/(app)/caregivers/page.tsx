@@ -153,7 +153,7 @@ export default function FindCarePage() {
       )}
 
       {results.isError ? (
-        <Card>
+        <Card tint={false}>
           <ErrorState error={results.error} onRetry={() => results.refetch()} />
         </Card>
       ) : !results.data ? (
@@ -163,7 +163,7 @@ export default function FindCarePage() {
           ))}
         </div>
       ) : results.data.items.length === 0 ? (
-        <Card>
+        <Card tint={false}>
           <EmptyState icon={SearchX} title={t("emptyTitle")} description={t("emptyText")} />
         </Card>
       ) : (

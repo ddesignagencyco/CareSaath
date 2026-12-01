@@ -253,7 +253,7 @@ export default function ProfilePage() {
 
   if (profile.isError) {
     return (
-      <Card>
+      <Card tint={false}>
         <ErrorState error={profile.error} onRetry={() => profile.refetch()} />
       </Card>
     );
@@ -286,7 +286,7 @@ export default function ProfilePage() {
               </div>
             </Card>
             {!!p.strikeCount && (
-              <Card className="flex items-start gap-3 border-warning-200 bg-warning-50 p-4 text-sm text-warning-800">
+              <Card tint={false} className="flex items-start gap-3 border-warning-200 bg-warning-50 p-4 text-sm text-warning-800">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                 <p dir="auto">{t("strikesWarning", { count: p.strikeCount })}</p>
               </Card>

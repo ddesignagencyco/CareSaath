@@ -13,7 +13,6 @@ import { useSidebarCollapsed } from "@shared/lib/use-sidebar-collapsed";
 import { formatPkMobile } from "@shared/lib/phone";
 import { IconButton } from "@shared/ui/button";
 import { ProfileMenu } from "@shared/ui/profile-menu";
-import { HeaderDatePill } from "@shared/ui/header-date-pill";
 import { ThemeToggle } from "@shared/ui/theme-toggle";
 import { Avatar } from "@shared/ui/misc";
 import { meApi, notificationsApi } from "@/features/customer/lib/api/customer";
@@ -222,7 +221,6 @@ export function CustomerShell({ children }: { children: React.ReactNode }) {
             {collapsed ? <PanelLeftOpen className="rtl:-scale-x-100 size-5" /> : <PanelLeftClose className="rtl:-scale-x-100 size-5" />}
           </IconButton>
         </div>
-        <HeaderDatePill scheduleHref="/customer/bookings" scheduleLabel="View bookings" />
         <div className="flex-1" />
         <LanguageToggle onChange={(l) => meApi.update({ preferredLanguage: l === "ur" ? "UR" : "EN" }).catch(() => undefined)} />
         <NotificationBell

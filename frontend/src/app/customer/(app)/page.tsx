@@ -7,15 +7,21 @@ import {
   ArrowRight,
   Bandage,
   Calendar,
+  CalendarCheck2,
+  ChevronRight,
   Clock3,
   HeartHandshake,
   HeartPulse,
   LayoutGrid,
   MapPin,
+  MessagesSquare,
   Navigation,
+  Search,
   Siren,
   Stethoscope,
   UserPlus,
+  Users,
+  Wallet,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -74,6 +80,73 @@ function period(now: number) {
   return h < 12 ? "morning" : h < 17 ? "afternoon" : "evening";
 }
 
+const STAT_TONE = {
+  brand: "bg-brand-100 text-brand-700",
+  accent: "bg-accent-100 text-accent-700",
+  info: "bg-info-50 text-info-600",
+  danger: "bg-danger-50 text-danger-600",
+} as const;
+
+/** Compact dashboard metric. */
+function StatCard({
+  icon: Icon,
+  label,
+  value,
+  hint,
+  href,
+  tone = "brand",
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  value: number | string;
+  hint?: string;
+  href?: string;
+  tone?: keyof typeof STAT_TONE;
+}) {
+  const body = (
+    <div className="cs-tint-card flex h-full items-start gap-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-card transition-colors group-hover:border-brand-300">
+      <span className={clsx("flex size-10 shrink-0 items-center justify-center rounded-xl", STAT_TONE[tone])}>
+        <Icon className="size-5" />
+      </span>
+      <div className="min-w-0">
+        <p className="text-[11px] font-bold tracking-wide text-ink-500 uppercase">{label}</p>
+        <p className="tabular mt-0.5 text-xl leading-none font-extrabold text-ink-900">{value}</p>
+        {hint && <p className="mt-1 truncate text-[11px] text-ink-400">{hint}</p>}
+      </div>
+    </div>
+  );
+
+  return href ? (
+    <Link href={href} className="group block h-full">
+      {body}
+    </Link>
+  ) : (
+    body
+  );
+}
+
+function QuickAction({
+  href,
+  icon: Icon,
+  label,
+}: {
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+}) {
+  return (
+    <Link
+      href={href}
+      className="cs-tint-card group flex items-center gap-2.5 rounded-xl border border-ink-100 bg-white/70 px-3 py-2.5 text-sm font-semibold text-ink-700 transition-colors hover:border-brand-300 hover:bg-white hover:text-ink-900"
+    >
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 transition-colors group-hover:bg-brand-100">
+        <Icon className="size-4" />
+      </span>
+      <span className="truncate">{label}</span>
+    </Link>
+  );
+}
+
 export default function CustomerHome() {
   const router = useRouter();
   const now = useNow(60_000);
@@ -111,10 +184,10 @@ export default function CustomerHome() {
     .filter((b) => b.status === "CONFIRMED" || b.status === "REQUESTED")
     .flatMap((b) => b.visits.map((v) => ({ v, b })));
   const active = visits.find(({ v }) => ACTIVE_VISIT.includes(v.status));
-  const upcoming = visits
+  const upcomingAll = visits
     .filter(({ v }) => (v.status === "CONFIRMED" || v.status === "REQUESTED") && now && dayKey(v.scheduledDate) >= today && visitStart(v.scheduledDate, v.timeWindowEnd) > now)
-    .sort((a, b) => visitStart(a.v.scheduledDate, a.v.timeWindowStart) - visitStart(b.v.scheduledDate, b.v.timeWindowStart))
-    .slice(0, 4);
+    .sort((a, b) => visitStart(a.v.scheduledDate, a.v.timeWindowStart) - visitStart(b.v.scheduledDate, b.v.timeWindowStart));
+  const upcoming = upcomingAll.slice(0, 4);
   const firstName = now ? me.data?.fullName.split(" ")[0] : undefined;
   const noPatients = patients.data && patients.data.length === 0;
 
@@ -167,11 +240,44 @@ export default function CustomerHome() {
         </Link>
       </div>
 
-      {/* Balanced 2-column desktop workspace: Quick-Care planner left, Live & Upcoming right */}
+      {/* At-a-glance metrics */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <StatCard
+          icon={HeartPulse}
+          label={t("stats.active")}
+          value={active ? 1 : 0}
+          hint={active ? f.timeWindow(active.v.timeWindowStart, active.v.timeWindowEnd) : t("stats.none")}
+          tone="danger"
+          href={active ? `/customer/bookings/${active.b.id}?visit=${active.v.id}` : undefined}
+        />
+        <StatCard
+          icon={CalendarCheck2}
+          label={t("stats.upcoming")}
+          value={upcomingAll.length}
+          hint={upcoming[0] ? t("stats.next", { day: f.relativeDay(upcoming[0].v.scheduledDate, now) }) : t("stats.none")}
+          href="/customer/bookings"
+        />
+        <StatCard
+          icon={Users}
+          label={t("stats.patients")}
+          value={patients.data?.length ?? "—"}
+          hint={noPatients ? t("firstTime.cta") : undefined}
+          href="/customer/account/patients"
+          tone="info"
+        />
+        <StatCard
+          icon={MapPin}
+          label={t("stats.addresses")}
+          value={addresses.data?.length ?? "—"}
+          href="/customer/account/addresses"
+          tone="accent"
+        />
+      </div>
+
+      {/* Quick-Care planner + live visit / quick actions */}
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1.55fr_1fr]">
-        {/* Left: Quick-Care Planner Card */}
         <div className="space-y-5">
-          <section className="rounded-2xl border border-ink-100 bg-white p-5 shadow-card sm:p-6">
+          <section className="cs-tint-card rounded-2xl border border-ink-100 bg-white p-5 shadow-card sm:p-6">
             <h2 className="text-base font-extrabold text-ink-900 sm:text-lg">{t("servicesTitle")}</h2>
             <p className="mt-0.5 text-xs text-ink-500 sm:text-sm">
               Choose care type, location, and preferred time — we&apos;ll carry your details straight into booking.
@@ -284,7 +390,7 @@ export default function CustomerHome() {
           </section>
 
           {noPatients && (
-            <Card className="flex flex-col gap-4 border-brand-200 bg-brand-50/50 p-5 sm:flex-row sm:items-center">
+            <Card className="flex flex-col gap-4 border-brand-200 p-5 sm:flex-row sm:items-center">
               <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white">
                 <UserPlus className="size-6" />
               </span>
@@ -299,10 +405,10 @@ export default function CustomerHome() {
           )}
         </div>
 
-        {/* Right: Compact Live Visit Card + Upcoming Visits */}
+        {/* Live visit + quick actions */}
         <div className="space-y-5">
           {active && (
-            <div className="overflow-hidden rounded-2xl border border-brand-200 bg-gradient-to-br from-brand-50/90 via-white to-white p-5 shadow-card">
+            <div className="cs-tint-card overflow-hidden rounded-2xl bg-white p-5 shadow-card">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-2 rounded-full bg-brand-100/80 px-2.5 py-1 text-[11px] font-bold tracking-wide text-brand-800 uppercase">
                   <span className="relative flex size-2">
@@ -333,7 +439,7 @@ export default function CustomerHome() {
               </div>
 
               <Link
-                href={`/customer/visits/${active.v.id}`}
+                href={`/customer/bookings/${active.b.id}?visit=${active.v.id}`}
                 className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-full bg-brand-700 px-4 text-xs font-bold text-white transition-colors hover:bg-brand-800 sm:text-sm"
               >
                 <Navigation className="size-4" />
@@ -343,48 +449,102 @@ export default function CustomerHome() {
             </div>
           )}
 
-          <Card>
-            <div className="flex items-center justify-between px-5 pt-5 pb-3">
-              <h2 className="font-bold text-ink-900">{t("upcomingTitle")}</h2>
-              <Link href="/customer/bookings" className="text-xs font-bold text-brand-700 hover:underline sm:text-sm">
-                {t("allBookings")}
-              </Link>
+          <Card className="p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-bold text-ink-900">{t("quickActions.title")}</h2>
+              <span className="flex size-8 items-center justify-center rounded-full bg-brand-50 text-brand-700">
+                <LayoutGrid className="size-4" />
+              </span>
             </div>
-            {!bookings.data || !now ? (
-              <Skeleton className="mx-5 mb-5 h-24" />
-            ) : upcoming.length === 0 ? (
-              <div className="px-5 pb-5">
-                <p className="text-sm text-ink-500">{t("noUpcoming")}</p>
-                <Link href="/customer/caregivers" className="mt-2.5 inline-flex items-center gap-1 text-xs font-bold text-brand-700 hover:underline sm:text-sm">
-                  {t("findCaregiver")} <ArrowRight className="rtl:-scale-x-100 size-3.5" />
-                </Link>
-              </div>
-            ) : (
-              <ul className="divide-y divide-ink-100 border-t border-ink-100">
-                {upcoming.map(({ v, b }) => {
-                  const cg = caregivers[b.caregiverId];
-                  return (
-                    <li key={v.id}>
-                      <Link href={`/customer/visits/${v.id}`} className="flex items-center gap-3 px-5 py-3.5 hover:bg-brand-50/40">
-                        <Avatar name={cg?.user.fullName ?? "?"} src={cg?.photoUrl} size="sm" />
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold text-ink-900">{cg?.user.fullName ?? t("caregiverFallback")}</p>
-                          <p className="truncate text-xs text-ink-500">
-                            {f.relativeDay(v.scheduledDate, now)} · <span className="tabular">{f.time(v.timeWindowStart)}</span>
-                          </p>
-                        </div>
-                        <Badge tone={VISIT_TONE[v.status]} dot>
-                          {L.visitCustomer(v.status)}
-                        </Badge>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <QuickAction href="/customer/caregivers" icon={Search} label={t("quickActions.findCare")} />
+              <QuickAction href="/customer/bookings" icon={CalendarCheck2} label={t("quickActions.bookings")} />
+              <QuickAction href="/customer/messages" icon={MessagesSquare} label={t("quickActions.messages")} />
+              <QuickAction href="/customer/account/payments" icon={Wallet} label={t("quickActions.payments")} />
+              <QuickAction href="/customer/account/patients" icon={Users} label={t("quickActions.patients")} />
+              <QuickAction href="/customer/account/addresses" icon={MapPin} label={t("quickActions.addresses")} />
+            </div>
           </Card>
         </div>
       </div>
+
+      {/* Upcoming visits — full width below the planner */}
+      <section className="cs-tint-card rounded-2xl border border-ink-100 bg-white p-5 shadow-card sm:p-6">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="font-bold text-ink-900">{t("upcomingTitle")}</h2>
+            <p className="mt-0.5 text-sm text-ink-500">{t("upcomingSubtitle")}</p>
+          </div>
+          <Link href="/customer/bookings" className="inline-flex items-center gap-1 text-xs font-bold text-brand-700 hover:underline sm:text-sm">
+            {t("allBookings")}
+            <ArrowRight className="rtl:-scale-x-100 size-3.5" />
+          </Link>
+        </div>
+
+        {!bookings.data || !now ? (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {[1, 2, 3, 4].map((i) => (
+              <Skeleton key={i} className="h-40 rounded-xl" />
+            ))}
+          </div>
+        ) : upcoming.length === 0 ? (
+          <div className="cs-tint-card mt-4 flex flex-col items-start gap-3 rounded-xl border border-dashed border-ink-200 bg-white/70 p-6 sm:flex-row sm:items-center">
+            <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
+              <CalendarCheck2 className="size-5" />
+            </span>
+            <div className="flex-1">
+              <p className="font-semibold text-ink-900">{t("noUpcoming")}</p>
+              <p className="text-sm text-ink-500">{t("noUpcomingHint")}</p>
+            </div>
+            <Link
+              href="/customer/caregivers"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-brand-700 px-5 text-sm font-bold text-white hover:bg-brand-800"
+            >
+              {t("findCaregiver")}
+              <ArrowRight className="rtl:-scale-x-100 size-3.5" />
+            </Link>
+          </div>
+        ) : (
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {upcoming.map(({ v, b }) => {
+              const cg = caregivers[b.caregiverId];
+              return (
+                <Link
+                  key={v.id}
+                  href={`/customer/bookings/${b.id}?visit=${v.id}`}
+                  className="cs-tint-card group flex h-full flex-col rounded-xl border border-ink-100 bg-white/70 p-4 transition-colors hover:border-brand-300 hover:bg-white"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-ink-900">{f.relativeDay(v.scheduledDate, now)}</p>
+                      <p className="tabular text-xs text-ink-500">{f.timeWindow(v.timeWindowStart, v.timeWindowEnd)}</p>
+                    </div>
+                    <Badge tone={VISIT_TONE[v.status]} dot>
+                      {L.visitCustomer(v.status)}
+                    </Badge>
+                  </div>
+
+                  <div className="mt-3 flex items-center gap-2.5">
+                    <Avatar name={cg?.user.fullName ?? "?"} src={cg?.photoUrl} size="sm" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-ink-900">{cg?.user.fullName ?? t("caregiverFallback")}</p>
+                      <p className="truncate text-[11px] text-ink-500">{L.specialty(b.serviceType)}</p>
+                    </div>
+                  </div>
+
+                  <div className="mt-auto flex items-center justify-between gap-2 pt-3 text-xs text-ink-500">
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <Users className="size-3.5 shrink-0" />
+                      <span className="truncate">{patientName(b.patientId)}</span>
+                    </span>
+                    <ChevronRight className="rtl:-scale-x-100 size-4 shrink-0 text-ink-300 group-hover:text-brand-600" />
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
