@@ -77,7 +77,8 @@ const SPECIALTY_ICON: Record<Specialty, LucideIcon> = {
 };
 
 /** Search result card. */
-export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQuery?: string }) {  const t = useTranslations("customerA.bits");
+export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQuery?: string }) {
+  const t = useTranslations("customerA.bits");
   const L = useLabels();
   const f = useFmt();
   const href = hrefQuery ? `/customer/caregivers/${c.id}?${hrefQuery}` : `/customer/caregivers/${c.id}`;
@@ -85,11 +86,11 @@ export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQu
   return (
     <Link
       href={href}
-      className="cs-tint-card group flex h-full flex-col rounded-2xl border border-ink-100 bg-white p-5 shadow-card transition-colors hover:border-brand-300"
+      className="cs-tint-card group flex h-full flex-col rounded-2xl border border-ink-100 bg-white p-5 shadow-card transition-all duration-150 hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md"
     >
       <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
-          <p className="truncate font-bold text-ink-900">{c.user.fullName}</p>
+          <p className="truncate font-bold text-ink-900 group-hover:text-brand-700">{c.user.fullName}</p>
           <p className="text-sm text-ink-500">{L.specialty(c.specialty)}</p>
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
             {c.badge && <TierBadge badge={c.badge} />}
@@ -99,7 +100,7 @@ export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQu
             <Rating average={c.ratingAverage} count={c.ratingCount} />
           </div>
         </div>
-        <div className="relative size-20 shrink-0 overflow-hidden rounded-[10px] bg-brand-100 sm:size-24">
+        <div className="relative size-20 shrink-0 overflow-hidden rounded-xl bg-brand-100 ring-1 ring-ink-100 sm:size-24">
           {/* No photo (or a broken one): show the specialty icon, never initials. */}
           <span aria-hidden className="absolute inset-0 flex items-center justify-center text-brand-700">
             <PhotoIcon className="size-8 sm:size-9" strokeWidth={1.6} />
@@ -118,23 +119,23 @@ export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQu
           )}
         </div>
       </div>
-      <div className="mt-auto flex items-end justify-between gap-3 pt-4">
+      <div className="mt-auto flex items-end justify-between gap-3 border-t border-ink-100/80 pt-3.5 mt-4">
         <div className="space-y-1 text-xs text-ink-500">
           {c.experienceYears !== null && (
             <p className="flex items-center gap-1.5">
-              <Briefcase className="size-3.5" /> {t("experience", { n: c.experienceYears })}
+              <Briefcase className="size-3.5 text-brand-600" /> {t("experience", { n: c.experienceYears })}
             </p>
           )}
           <p className="flex items-center gap-1.5">
-            <MapPin className="size-3.5" /> {f.list(c.serviceArea.cities)}
+            <MapPin className="size-3.5 text-brand-600" /> {f.list(c.serviceArea.cities)}
           </p>
         </div>
-        <div className="flex items-center gap-1 text-end">
+        <div className="flex items-center gap-1.5 text-end">
           <div>
             <p className="tabular text-lg font-extrabold text-ink-900">{formatMoney(c.ratePerVisit)}</p>
             <p className="text-[11px] text-ink-500">{t("perVisit")}</p>
           </div>
-          <ChevronRight className="rtl:-scale-x-100 size-4 text-ink-300 group-hover:text-brand-600" />
+          <ChevronRight className="rtl:-scale-x-100 size-4 text-ink-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-600" />
         </div>
       </div>
     </Link>

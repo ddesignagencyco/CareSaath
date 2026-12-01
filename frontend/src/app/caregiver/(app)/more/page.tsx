@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { LanguageToggle } from "@shared/i18n/language-toggle";
+import { PageHeader } from "@shared/page-header";
 import { Card } from "@shared/ui/card";
 import { formatPkMobile } from "@shared/lib/phone";
 import { SECONDARY } from "@/features/caregiver/components/shell/nav";
@@ -31,7 +32,9 @@ export default function MorePage() {
   const [shareLocation, setShareLocation] = useLocationSharing();
 
   return (
-    <div className="space-y-5">
+    <>
+      <PageHeader title={t("nav.more")} />
+      <div className="space-y-5">
       <Card className="flex items-center gap-4 p-5">
         <div className="relative shrink-0">
           <PhotoAvatar name={me.data?.fullName || t("shell.defaultName")} photoKey={profile.data?.photoKey} size="lg" />
@@ -95,6 +98,7 @@ export default function MorePage() {
           onClose={() => setViewOpen(false)}
         />
       )}
-    </div>
+      </div>
+    </>
   );
 }

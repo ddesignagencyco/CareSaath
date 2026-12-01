@@ -29,30 +29,34 @@ function NearbyCard({ c, addressId }: { c: NearbyCaregiver; addressId: string })
   const router = useRouter();
   const km = (c.distanceMeters / 1000).toFixed(1);
   return (
-    <Card className="flex flex-col gap-3 p-5">
-      <div className="flex items-start gap-3">
+    <Card className="flex flex-col gap-4 p-5 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-floating">
+      <div className="flex items-start gap-3.5">
         <Avatar name={c.user.fullName} src={c.photoUrl} size="lg" />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-bold text-ink-900">{c.user.fullName}</p>
+          <p className="truncate text-base font-extrabold text-ink-900">{c.user.fullName}</p>
           <p className="text-sm text-ink-500">{L.specialty(c.specialty)}</p>
-          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {c.badge && <TierBadge badge={c.badge} />}
             <VerifiedTag />
           </div>
-          <div className="mt-1.5">
+          <div className="mt-2">
             <Rating average={c.ratingAverage} count={c.ratingCount} />
           </div>
         </div>
-        <div className="shrink-0 text-end">
+        <div className="shrink-0 rounded-xl border border-ink-100 bg-ink-25 px-3 py-2 text-end">
           <p className="tabular text-lg font-extrabold text-ink-900">{formatMoney(c.ratePerVisit)}</p>
-          <p className="text-[11px] text-ink-500">{tb("perVisit")}</p>
+          <p className="text-[11px] font-medium text-ink-500">{tb("perVisit")}</p>
         </div>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1 text-xs font-bold text-brand-700 ring-1 ring-brand-200">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 pt-3.5">
+        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-700">
           <MapPinned className="size-3.5" /> {t("distanceEta", { km, min: c.etaMinutes })}
         </span>
-        <Button size="sm" onClick={() => router.push(`/customer/caregivers/${c.id}/book?immediate=1&addressId=${addressId}`)}>
+        <Button
+          size="sm"
+          className="rounded-full px-4"
+          onClick={() => router.push(`/customer/caregivers/${c.id}/book?immediate=1&addressId=${addressId}`)}
+        >
           <Zap className="size-4" /> {t("bookNow")}
         </Button>
       </div>
@@ -81,7 +85,7 @@ export default function EmergencyPage() {
     <>
       <PageHeader title={t("title")} description={t("description")} />
 
-      <div className="mb-5 flex items-start gap-2 text-sm text-ink-500">
+      <div className="mb-5 flex items-start gap-2.5 rounded-2xl border border-warning-200 bg-warning-50/70 px-4 py-3 text-sm text-ink-700">
         <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning-600" />
         <p>{t("disclaimer")}</p>
       </div>
@@ -97,7 +101,7 @@ export default function EmergencyPage() {
         </Card>
       ) : (
         <>
-          <div className="mb-5 space-y-3">
+          <div className="cs-tint-card mb-6 space-y-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-card sm:p-5">
             {addresses.data && addresses.data.length > 1 && (
               <Field label={t("whereLabel")}>
                 {(id) => (
@@ -112,8 +116,8 @@ export default function EmergencyPage() {
               </Field>
             )}
             {addr && addresses.data!.length === 1 && (
-              <p className="flex items-center gap-1.5 text-sm text-ink-500">
-                <MapPin className="size-4 text-ink-400" /> {t("near", { place: addr.label || addr.addressLine })}
+              <p className="flex items-center gap-1.5 text-sm font-medium text-ink-600">
+                <MapPin className="size-4 text-brand-600" /> {t("near", { place: addr.label || addr.addressLine })}
               </p>
             )}
             <FilterTabs
@@ -124,11 +128,11 @@ export default function EmergencyPage() {
           </div>
 
           {!addr ? (
-            <Card className="p-8">
+            <Card tint={false} className="p-8">
               <Skeleton className="h-24" />
             </Card>
           ) : results.isError ? (
-            <Card>
+            <Card tint={false}>
               <ErrorState error={results.error} onRetry={() => results.refetch()} />
             </Card>
           ) : !results.data ? (
@@ -139,7 +143,7 @@ export default function EmergencyPage() {
               ))}
             </div>
           ) : results.data.items.length === 0 ? (
-            <Card>
+            <Card tint={false}>
               <EmptyState icon={SearchX} title={t("emptyTitle")} description={t("emptyText")} />
               <div className="flex justify-center pb-6">
                 <Link href="/customer/caregivers" className="text-sm font-semibold text-brand-700 hover:underline">

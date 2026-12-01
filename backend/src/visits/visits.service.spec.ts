@@ -150,7 +150,7 @@ describe('VisitsService transitions', () => {
           caregiver: {
             currentLat: 31.52,
             currentLng: 74.33,
-            locationUpdatedAt: new Date(Date.now() - 60 * 60_000),
+            locationUpdatedAt: new Date(Date.now() - 25 * 60 * 60_000),
           },
         },
       });
@@ -158,7 +158,7 @@ describe('VisitsService transitions', () => {
       await expect(service.getLocation(customer, 'v-1')).resolves.toBeNull();
     });
 
-    it('shows a default travel estimate while EN_ROUTE when no GPS has arrived at all', async () => {
+    it('returns null while EN_ROUTE when no real GPS has arrived at all', async () => {
       prisma.visit.findFirst.mockResolvedValue({
         id: 'v-1',
         status: 'EN_ROUTE',
@@ -169,8 +169,7 @@ describe('VisitsService transitions', () => {
         },
       });
       redis.client.get.mockResolvedValue(null);
-      const res = await service.getLocation(customer, 'v-1');
-      expect(res).toMatchObject({ visitId: 'v-1', estimate: true, etaMinutes: 25 });
+      await expect(service.getLocation(customer, 'v-1')).resolves.toBeNull();
     });
 
     it('does not fall back before the caregiver is EN_ROUTE', async () => {
@@ -284,12 +283,12 @@ describe('VisitsService transitions', () => {
       /live location is unavailable/,
     );
 
-    // A fix that is an hour old is too stale to prove doorstep arrival.
+    // A fix older than 24h is too stale to prove doorstep arrival.
     prisma.caregiverProfile.findUnique.mockResolvedValue({
       id: 'cg-1',
       currentLat: 31.5,
       currentLng: 74.3,
-      locationUpdatedAt: new Date(Date.now() - 60 * 60 * 1000),
+      locationUpdatedAt: new Date(Date.now() - 25 * 60 * 60 * 1000),
     });
     await expect(service.requestCheckInOtp(caregiver, 'v-1')).rejects.toThrow(
       /location is out of date/,

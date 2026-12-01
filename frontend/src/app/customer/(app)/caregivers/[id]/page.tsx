@@ -70,33 +70,28 @@ export default function CaregiverProfilePage() {
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.5fr_1fr]">
           <div className="space-y-5">
             <Card className="p-5 sm:p-6">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+              <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
                 <Avatar name={p.user.fullName} src={p.photoUrl} size="lg" />
                 <div className="min-w-0 flex-1">
-                  <h1 className="text-2xl font-extrabold tracking-tight text-ink-900">{p.user.fullName}</h1>
-                  <p className="text-ink-500">{L.specialty(p.specialty)}</p>
-                  {p.availableNow && (
-                    <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-success-50 px-2.5 py-0.5 text-xs font-bold text-success-700 ring-1 ring-success-200">
-                      <span className="size-1.5 rounded-full bg-success-500" /> {t("availableNow")}
-                    </span>
-                  )}
-                  {p.badge && (
-                    <div className="mt-1.5">
-                      <TierBadge badge={p.badge} />
-                    </div>
-                  )}
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h1 className="text-2xl font-extrabold tracking-tight text-ink-900">{p.user.fullName}</h1>
+                    {p.availableNow && (
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-success-700">
+                        <span className="size-2 rounded-full bg-success-500" />
+                        {t("availableNow")}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-sm font-medium text-ink-500">{L.specialty(p.specialty)}</p>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
                     <Rating average={p.ratingAverage} count={p.ratingCount} />
+                    {p.badge && <TierBadge badge={p.badge} />}
                     {completedCount > 0 && (
                       <Badge tone="brand">
                         <Repeat className="size-3" /> {t("visitsTogether", { count: completedCount })}
                       </Badge>
                     )}
                   </div>
-                </div>
-                <div className="sm:text-end">
-                  <p className="tabular text-2xl font-extrabold text-ink-900">{formatMoney(p.ratePerVisit)}</p>
-                  <p className="text-xs text-ink-500">{t("perVisit")}</p>
                 </div>
               </div>
 
@@ -163,12 +158,16 @@ export default function CaregiverProfilePage() {
             </Card>
           </div>
 
-          <div className="space-y-5">
-            <Card className="hidden p-5 lg:block">
-              <p className="text-sm text-ink-600">{t("bookHint", { name: p.user.fullName.split(" ")[0] })}</p>
+          <div className="space-y-5 lg:sticky lg:top-24">
+            <Card className="hidden p-5 sm:p-6 lg:block">
+              <div className="flex items-baseline justify-between border-b border-ink-100 pb-4">
+                <span className="text-xs font-semibold uppercase tracking-wider text-ink-400">{t("perVisit")}</span>
+                <span className="tabular text-2xl font-extrabold text-ink-900">{formatMoney(p.ratePerVisit)}</span>
+              </div>
+              <p className="mt-3.5 text-sm leading-relaxed text-ink-600">{t("bookHint", { name: p.user.fullName.split(" ")[0] })}</p>
               <Link
                 href={bookHref}
-                className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-brand-600 font-semibold text-white shadow-card hover:bg-brand-700"
+                className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-brand-600 font-semibold text-white shadow-card transition-colors hover:bg-brand-700"
               >
                 <CalendarCheck2 className="size-4" /> {t("bookVisit")}
               </Link>

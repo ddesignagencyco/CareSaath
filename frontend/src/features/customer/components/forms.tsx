@@ -237,6 +237,7 @@ export function AddressForm({ address, onClose, onSaved }: { address: Address | 
                 lat={Number(pin.lat)}
                 lng={Number(pin.lng)}
                 city={city}
+                pinLabel={label.trim() || "Home"}
                 onChange={({ lat, lng, placeName }) => {
                   setCoords({ lat, lng, precise: true });
                   if (placeName && !line.trim()) {

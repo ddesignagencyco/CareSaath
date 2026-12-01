@@ -42,10 +42,10 @@ export function AvailableNowCard() {
         <Zap className="size-5" />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="flex items-center gap-2 font-bold text-ink-900">
-          {t("title")}
+        <p className="flex flex-wrap items-center gap-2.5 font-bold text-ink-900">
+          <span>{t("title")}</span>
           {on && (
-            <span className={clsx("inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold", live ? "bg-success-50 text-success-700" : "bg-accent-50 text-accent-700")}>
+            <span className={clsx("inline-flex items-center gap-1.5 text-xs font-semibold", live ? "text-success-700" : "text-accent-700")}>
               <span className={clsx("size-1.5 rounded-full", live ? "bg-success-500" : "bg-accent-500")} />
               {live ? t("statusLive") : t("statusPaused")}
             </span>

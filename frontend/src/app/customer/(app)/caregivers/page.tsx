@@ -98,44 +98,54 @@ export default function FindCarePage() {
 
   return (
     <>
-      <PageHeader title={t("title")} description={t("description")} />
-      <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <FilterTabs
-          value={specialty}
-          onChange={(v) => setParams({ specialty: v === "ALL" ? null : v, page: null })}
-          options={SPECIALTIES.map((s) => ({ value: s, label: s === "ALL" ? t("all") : L.specialty(s) }))}
-        />
-        <div className="flex w-full flex-col gap-2 sm:flex-row md:w-auto">
-          {addressOptions.length > 0 && (
-            <div className="w-full sm:w-64">
+      <PageHeader
+        eyebrow={t("eyebrow")}
+        title={t("heroTitle")}
+        description={t("heroText")}
+      />
+
+      <Card className="mb-5 p-4 sm:p-5">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <FilterTabs
+            value={specialty}
+            onChange={(v) => setParams({ specialty: v === "ALL" ? null : v, page: null })}
+            options={SPECIALTIES.map((s) => ({ value: s, label: s === "ALL" ? t("all") : L.specialty(s) }))}
+          />
+          <div className="flex w-full flex-col gap-2 sm:flex-row md:w-auto">
+            {addressOptions.length > 0 && (
+              <div className="w-full sm:w-64">
+                <Select
+                  aria-label="Filter by saved address"
+                  placeholder="All areas (no address filter)"
+                  isClearable
+                  isSearchable
+                  value={addressId}
+                  onChange={(v) => setParams({ addressId: v, page: null })}
+                  options={addressOptions}
+                />
+              </div>
+            )}
+            <div className="w-full sm:w-48">
               <Select
-                aria-label="Filter by saved address"
-                placeholder="All areas (no address filter)"
+                aria-label={t("city")}
+                placeholder={t("allCities")}
                 isClearable
                 isSearchable
-                value={addressId}
-                onChange={(v) => setParams({ addressId: v, page: null })}
-                options={addressOptions}
+                value={city}
+                onChange={(v) => setParams({ city: v, page: null })}
+                options={CITY_OPTIONS}
               />
             </div>
-          )}
-          <div className="w-full sm:w-48">
-            <Select
-              aria-label={t("city")}
-              placeholder={t("allCities")}
-              isClearable
-              isSearchable
-              value={city}
-              onChange={(v) => setParams({ city: v, page: null })}
-              options={CITY_OPTIONS}
-            />
           </div>
         </div>
-      </div>
+        <p className="mt-3 border-t border-ink-100 pt-3 text-xs text-ink-500">
+          {t("trustVerified")} · {t("trustPricing")}
+        </p>
+      </Card>
 
       {hasScheduleFilter && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50 px-3.5 py-1.5 text-xs font-bold text-brand-800">
+          <span className="inline-flex items-center gap-2 rounded-xl border border-brand-200 bg-brand-50/70 px-3 py-1.5 text-xs font-semibold text-brand-800">
             <Clock3 className="size-3.5 text-brand-600" />
             <span>
               Available on {f.dateLong(date!)} · <span className="tabular">{f.timeWindow(from!, to!)}</span>
@@ -144,7 +154,7 @@ export default function FindCarePage() {
               type="button"
               onClick={() => setParams({ date: null, from: null, to: null, page: null })}
               aria-label="Clear date and time filter"
-              className="rounded-full p-0.5 text-brand-700 hover:bg-brand-100"
+              className="rounded-md p-0.5 text-brand-700 hover:bg-brand-100"
             >
               <X className="size-3.5" />
             </button>
@@ -163,8 +173,25 @@ export default function FindCarePage() {
           ))}
         </div>
       ) : results.data.items.length === 0 ? (
-        <Card tint={false}>
-          <EmptyState icon={SearchX} title={t("emptyTitle")} description={t("emptyText")} />
+        <Card tint={false} className="pb-8 text-center">
+          <EmptyState
+            icon={SearchX}
+            title={t("emptyTitle")}
+            description={
+              hasScheduleFilter
+                ? "No professionals are available during the selected date & time window."
+                : t("emptyText")
+            }
+          />
+          {hasScheduleFilter && (
+            <button
+              type="button"
+              onClick={() => setParams({ date: null, from: null, to: null, page: null })}
+              className="inline-flex h-10 items-center justify-center rounded-full bg-brand-700 px-5 text-sm font-bold text-white transition-colors hover:bg-brand-800"
+            >
+              Show all available times
+            </button>
+          )}
         </Card>
       ) : (
         <>

@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, MapPin, Search, X } from "lucide-react";
+import { Crosshair, Loader2, MapPin, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type * as Leaflet from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -15,18 +15,33 @@ interface LocationPickerMapProps {
   lat: number;
   lng: number;
   city?: string | null;
+  pinLabel?: string;
   onChange: (pos: { lat: string; lng: string; placeName?: string }) => void;
   className?: string;
 }
 
+function makePickerPinIcon(L: typeof Leaflet, label: string) {
+  const safe = label.replace(/[<>&"']/g, "");
+  return L.divIcon({
+    className: "caresaath-route-pin",
+    html: `<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);pointer-events:auto;cursor:grab;">
+      <div style="background:#0f766e;color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:9999px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.22);margin-bottom:4px;border:1.5px solid #fff;">${safe}</div>
+      <div style="width:16px;height:16px;border-radius:9999px;background:#0f766e;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.3);"></div>
+    </div>`,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+  });
+}
+
 /**
- * Interactive OpenStreetMap picker with Lahore place search (Nominatim) +
- * click-anywhere / draggable pin drop. Zero API keys required.
+ * Interactive map picker matching LiveRouteMap's fast tiles, ResizeObserver,
+ * labeled pin, and fallback loading, plus Lahore place search & drag-to-pin.
  */
 export function LocationPickerMap({
   lat,
   lng,
   city,
+  pinLabel = "Selected",
   onChange,
   className,
 }: LocationPickerMapProps) {
@@ -34,16 +49,21 @@ export function LocationPickerMap({
   const mapRef = useRef<Leaflet.Map | null>(null);
   const markerRef = useRef<Leaflet.Marker | null>(null);
   const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
 
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<SearchResult[]>([]);
   const [showResults, setShowResults] = useState(false);
+  const [tilesLoaded, setTilesLoaded] = useState(false);
 
-  // Initialize Leaflet map on the client only.
+  // Initialize Leaflet map once inside the modal/container.
   useEffect(() => {
     let cancelled = false;
+    let observer: ResizeObserver | null = null;
+    let fallbackTimer: number | null = null;
 
     async function init() {
       if (!containerRef.current || mapRef.current) return;
@@ -54,38 +74,39 @@ export function LocationPickerMap({
         center: [lat, lng],
         zoom: 15,
         zoomControl: true,
+        attributionControl: false,
       });
 
+      let anyTileLoaded = false;
       let fallbackAdded = false;
-      const primaryTiles = L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-        {
-          maxZoom: 19,
-          attribution: "Tiles &copy; Esri",
-        },
-      );
-      primaryTiles.on("tileerror", () => {
+      const addFallback = () => {
         if (fallbackAdded || cancelled || !mapRef.current) return;
         fallbackAdded = true;
-        L.tileLayer(
-          "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-          { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" },
-        ).addTo(map);
+        const fb = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 });
+        fb.on("tileload", () => {
+          if (!cancelled) setTilesLoaded(true);
+        });
+        fb.addTo(map);
+      };
+
+      const primaryTiles = L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+        { maxZoom: 19 },
+      );
+      primaryTiles.on("tileload", () => {
+        anyTileLoaded = true;
+        if (!cancelled) setTilesLoaded(true);
       });
+      primaryTiles.on("tileerror", addFallback);
       primaryTiles.addTo(map);
 
-      const pinIcon = L.divIcon({
-        className: "caresaath-pin-icon",
-        html: `<div style="display:flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:9999px;background:#0f766e;border:3px solid #ffffff;box-shadow:0 4px 12px rgba(0,0,0,0.28);color:#ffffff;">
-          <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-        </div>`,
-        iconSize: [32, 32],
-        iconAnchor: [16, 16],
-      });
+      fallbackTimer = window.setTimeout(() => {
+        if (!anyTileLoaded) addFallback();
+      }, 4000);
 
       const marker = L.marker([lat, lng], {
         draggable: true,
-        icon: pinIcon,
+        icon: makePickerPinIcon(L, pinLabel),
       }).addTo(map);
 
       marker.on("dragend", () => {
@@ -108,46 +129,68 @@ export function LocationPickerMap({
       mapRef.current = map;
       markerRef.current = marker;
 
-      // Ensure tiles size correctly inside modals/dialogs.
+      // ResizeObserver keeps tiles properly sized inside animated modals/portals.
+      if (typeof ResizeObserver !== "undefined" && containerRef.current) {
+        observer = new ResizeObserver(() => {
+          if (!cancelled && mapRef.current) mapRef.current.invalidateSize();
+        });
+        observer.observe(containerRef.current);
+      }
+
       setTimeout(() => {
-        if (!cancelled) map.invalidateSize();
+        if (!cancelled && mapRef.current) mapRef.current.invalidateSize();
       }, 120);
+      setTimeout(() => {
+        if (!cancelled && mapRef.current) mapRef.current.invalidateSize();
+      }, 360);
     }
 
-    init();
+    init().catch(() => undefined);
 
     return () => {
       cancelled = true;
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
         markerRef.current = null;
       }
     };
-    // Intentionally mount once; subsequent lat/lng updates are synced below.
+    // Mount once; coordinate & pinLabel syncs run below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync external lat/lng changes (e.g. "Use my current location" or search pick).
+  // Sync external lat/lng or label changes (e.g. "Use my current location", search pick, or label typing).
   useEffect(() => {
-    const map = mapRef.current;
-    const marker = markerRef.current;
-    if (!map || !marker) return;
-    const current = marker.getLatLng();
-    if (Math.abs(current.lat - lat) > 0.00001 || Math.abs(current.lng - lng) > 0.00001) {
-      marker.setLatLng([lat, lng]);
-      map.setView([lat, lng], Math.max(map.getZoom(), 15), { animate: true });
+    let cancelled = false;
+    async function syncPin() {
+      const map = mapRef.current;
+      const marker = markerRef.current;
+      if (!map || !marker) return;
+      const L = await import("leaflet");
+      if (cancelled || !mapRef.current || !markerRef.current) return;
+      marker.setIcon(makePickerPinIcon(L, pinLabel));
+      const current = marker.getLatLng();
+      if (Math.abs(current.lat - lat) > 0.00001 || Math.abs(current.lng - lng) > 0.00001) {
+        marker.setLatLng([lat, lng]);
+        map.invalidateSize();
+        map.setView([lat, lng], Math.max(map.getZoom(), 15), { animate: true });
+      }
     }
-  }, [lat, lng]);
+    syncPin().catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [lat, lng, pinLabel]);
 
   // Debounced OpenStreetMap Nominatim search scoped to city (Lahore).
   useEffect(() => {
     const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      setResults([]);
-      setSearching(false);
-      return;
-    }
+    if (trimmed.length < 2) return;
 
     const controller = new AbortController();
     const timer = setTimeout(async () => {
@@ -209,6 +252,12 @@ export function LocationPickerMap({
     }
   }
 
+  function recenter() {
+    if (!mapRef.current) return;
+    mapRef.current.invalidateSize();
+    mapRef.current.setView([lat, lng], Math.max(mapRef.current.getZoom(), 15), { animate: true });
+  }
+
   return (
     <div className={`space-y-2 ${className ?? ""}`}>
       <div className="relative">
@@ -217,8 +266,15 @@ export function LocationPickerMap({
           type="text"
           value={query}
           onChange={(e) => {
-            setQuery(e.target.value);
-            setShowResults(true);
+            const val = e.target.value;
+            setQuery(val);
+            if (val.trim().length < 2) {
+              setResults([]);
+              setSearching(false);
+              setShowResults(false);
+            } else {
+              setShowResults(true);
+            }
           }}
           onFocus={() => {
             if (results.length > 0) setShowResults(true);
@@ -234,6 +290,7 @@ export function LocationPickerMap({
             onClick={() => {
               setQuery("");
               setResults([]);
+              setSearching(false);
               setShowResults(false);
             }}
             aria-label="Clear search"
@@ -263,6 +320,22 @@ export function LocationPickerMap({
 
       <div className="relative z-0 overflow-hidden rounded-xl border border-ink-200 bg-ink-50">
         <div ref={containerRef} className="h-60 w-full" />
+        {!tilesLoaded && (
+          <div className="pointer-events-none absolute inset-0 z-[350] flex items-end justify-start bg-ink-50/40 p-2.5">
+            <span className="rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-semibold text-ink-600 shadow-xs ring-1 ring-ink-200">
+              Loading map…
+            </span>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={recenter}
+          aria-label="Recenter map"
+          className="absolute bottom-2.5 end-2.5 z-[400] inline-flex items-center gap-1 rounded-lg bg-white/95 px-2.5 py-1.5 text-xs font-bold text-ink-800 shadow-sm ring-1 ring-ink-200 hover:bg-brand-50 hover:text-brand-800"
+        >
+          <Crosshair className="size-3.5 text-brand-700" />
+          <span>Recenter</span>
+        </button>
       </div>
 
       <p className="text-xs text-ink-500">

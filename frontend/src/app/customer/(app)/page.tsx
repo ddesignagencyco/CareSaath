@@ -8,28 +8,28 @@ import {
   Bandage,
   Calendar,
   CalendarCheck2,
+  Check,
   ChevronRight,
   Clock3,
   HeartHandshake,
   HeartPulse,
   LayoutGrid,
   MapPin,
-  MessagesSquare,
   Navigation,
-  Search,
   Siren,
   Stethoscope,
   UserPlus,
   Users,
-  Wallet,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { PageHeader } from "@shared/page-header";
 import { useNow } from "@shared/hooks/use-now";
 import { useFmt } from "@shared/i18n/use-fmt";
 import { useLabels } from "@shared/i18n/use-labels";
+import { formatMoney } from "@shared/lib/format";
 import { dayKey, localDayKey, visitStart } from "@shared/lib/visit";
 import { Badge } from "@shared/ui/badge";
 import { Card } from "@shared/ui/card";
@@ -38,21 +38,25 @@ import { Avatar, Skeleton } from "@shared/ui/misc";
 import { Select } from "@shared/ui/select";
 import { TimePicker } from "@shared/ui/time-picker";
 import type { Specialty } from "@shared/types";
-import { useCaregiverMap } from "@/features/customer/components/caregiver-bits";
-import { addressesApi, bookingsApi, patientsApi } from "@/features/customer/lib/api/customer";
+import { Rating, useCaregiverMap } from "@/features/customer/components/caregiver-bits";
+import { addressesApi, bookingsApi, caregiversApi, patientsApi } from "@/features/customer/lib/api/customer";
 import { keys } from "@/features/customer/lib/api/keys";
 import { useMe } from "@/features/customer/lib/auth";
 import { ACTIVE_VISIT, VISIT_TONE } from "@/features/customer/lib/labels";
 
 type QuickSpecialty = Specialty | "ALL";
 
-const QUICK_SERVICES: { specialty: QuickSpecialty; icon: React.ComponentType<{ className?: string }> }[] = [
-  { specialty: "DOCTOR", icon: HeartPulse },
-  { specialty: "NURSING", icon: Stethoscope },
-  { specialty: "PHYSIOTHERAPY", icon: Activity },
-  { specialty: "POST_SURGERY_CARE", icon: Bandage },
-  { specialty: "ELDERLY_CARE", icon: HeartHandshake },
-  { specialty: "ALL", icon: LayoutGrid },
+const QUICK_SERVICES: {
+  specialty: QuickSpecialty;
+  icon: React.ComponentType<{ className?: string }>;
+  tint: string;
+}[] = [
+  { specialty: "DOCTOR", icon: HeartPulse, tint: "bg-brand-100 text-brand-700" },
+  { specialty: "NURSING", icon: Stethoscope, tint: "bg-info-50 text-info-600" },
+  { specialty: "PHYSIOTHERAPY", icon: Activity, tint: "bg-success-50 text-success-700" },
+  { specialty: "POST_SURGERY_CARE", icon: Bandage, tint: "bg-accent-100 text-accent-700" },
+  { specialty: "ELDERLY_CARE", icon: HeartHandshake, tint: "bg-warning-50 text-warning-700" },
+  { specialty: "ALL", icon: LayoutGrid, tint: "bg-ink-100 text-ink-700" },
 ];
 
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -87,7 +91,7 @@ const STAT_TONE = {
   danger: "bg-danger-50 text-danger-600",
 } as const;
 
-/** Compact dashboard metric. */
+/** Compact interactive dashboard metric tile. */
 function StatCard({
   icon: Icon,
   label,
@@ -104,15 +108,16 @@ function StatCard({
   tone?: keyof typeof STAT_TONE;
 }) {
   const body = (
-    <div className="cs-tint-card flex h-full items-start gap-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-card transition-colors group-hover:border-brand-300">
-      <span className={clsx("flex size-10 shrink-0 items-center justify-center rounded-xl", STAT_TONE[tone])}>
+    <div className="cs-tint-card flex h-full items-center gap-3 rounded-2xl border border-ink-100 bg-white p-4 shadow-card transition-all duration-150 group-hover:-translate-y-0.5 group-hover:border-brand-300 group-hover:shadow-md">
+      <span className={clsx("flex size-11 shrink-0 items-center justify-center rounded-xl", STAT_TONE[tone])}>
         <Icon className="size-5" />
       </span>
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         <p className="text-[11px] font-bold tracking-wide text-ink-500 uppercase">{label}</p>
         <p className="tabular mt-0.5 text-xl leading-none font-extrabold text-ink-900">{value}</p>
         {hint && <p className="mt-1 truncate text-[11px] text-ink-400">{hint}</p>}
       </div>
+      {href && <ChevronRight className="rtl:-scale-x-100 size-4 shrink-0 text-ink-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-600" />}
     </div>
   );
 
@@ -122,28 +127,6 @@ function StatCard({
     </Link>
   ) : (
     body
-  );
-}
-
-function QuickAction({
-  href,
-  icon: Icon,
-  label,
-}: {
-  href: string;
-  icon: React.ComponentType<{ className?: string }>;
-  label: string;
-}) {
-  return (
-    <Link
-      href={href}
-      className="cs-tint-card group flex items-center gap-2.5 rounded-xl border border-ink-100 bg-white/70 px-3 py-2.5 text-sm font-semibold text-ink-700 transition-colors hover:border-brand-300 hover:bg-white hover:text-ink-900"
-    >
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-700 transition-colors group-hover:bg-brand-100">
-        <Icon className="size-4" />
-      </span>
-      <span className="truncate">{label}</span>
-    </Link>
   );
 }
 
@@ -159,6 +142,11 @@ export default function CustomerHome() {
   const bookings = useQuery({ queryKey: [...keys.bookings, "all"], queryFn: () => bookingsApi.list({ limit: 50 }), refetchInterval: 30_000 });
   const patients = useQuery({ queryKey: keys.patients, queryFn: patientsApi.list });
   const addresses = useQuery({ queryKey: keys.addresses, queryFn: addressesApi.list });
+  const featured = useQuery({
+    queryKey: [...keys.caregivers, "featured-home"],
+    queryFn: () => caregiversApi.search({ page: 1, limit: 3 }),
+    staleTime: 60_000,
+  });
 
   const today = now ? localDayKey(now) : "";
   const earliestToday = now ? nextBookableTime(now) : "";
@@ -167,14 +155,7 @@ export default function CustomerHome() {
   const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState("");
   const [selectedFrom, setSelectedFrom] = useState("");
-
-  // Seed today's date + next valid current time once client clock hydrates.
-  useEffect(() => {
-    if (!today || !earliestToday) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time client clock default
-    setSelectedDate((prev) => prev || today);
-    setSelectedFrom((prev) => prev || earliestToday);
-  }, [today, earliestToday]);
+  const [selectedTo, setSelectedTo] = useState("");
 
   const all = bookings.data?.items ?? [];
   const caregivers = useCaregiverMap(all.map((b) => b.caregiverId));
@@ -197,14 +178,44 @@ export default function CustomerHome() {
   }));
 
   const isTodaySelected = Boolean(selectedDate && today && selectedDate === today);
-  const effectiveFrom = selectedFrom || earliestToday || "10:00";
-  const effectiveTo = plusOneHour(effectiveFrom);
+  const effectiveFrom = selectedFrom;
+  const effectiveTo = selectedTo || (effectiveFrom ? plusOneHour(effectiveFrom) : "");
 
   function handleDateChange(nextDate: string) {
     setSelectedDate(nextDate);
-    if (nextDate === today && earliestToday && (!selectedFrom || selectedFrom < earliestToday)) {
-      setSelectedFrom(earliestToday);
+    if (!nextDate) {
+      setSelectedFrom("");
+      setSelectedTo("");
+      return;
     }
+    if (!selectedFrom) {
+      const baseFrom = nextDate === today && earliestToday ? earliestToday : "09:00";
+      setSelectedFrom(baseFrom);
+      setSelectedTo(plusOneHour(baseFrom));
+    } else if (nextDate === today && earliestToday && selectedFrom < earliestToday) {
+      setSelectedFrom(earliestToday);
+      setSelectedTo(plusOneHour(earliestToday));
+    }
+  }
+
+  function handleFromChange(nextFrom: string) {
+    setSelectedFrom(nextFrom);
+    if (!nextFrom) {
+      setSelectedTo("");
+      return;
+    }
+    if (!selectedDate && today) {
+      setSelectedDate(today);
+    }
+    if (!selectedTo || selectedTo <= nextFrom) {
+      setSelectedTo(plusOneHour(nextFrom));
+    }
+  }
+
+  function handleClearSlot() {
+    setSelectedDate("");
+    setSelectedFrom("");
+    setSelectedTo("");
   }
 
   function findProfessionals() {
@@ -213,7 +224,7 @@ export default function CustomerHome() {
     if (selectedAddressId) q.set("addressId", selectedAddressId);
     if (selectedDate) {
       q.set("date", selectedDate);
-      if (effectiveFrom) {
+      if (effectiveFrom && effectiveTo && effectiveTo > effectiveFrom) {
         q.set("from", effectiveFrom);
         q.set("to", effectiveTo);
       }
@@ -224,21 +235,21 @@ export default function CustomerHome() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-ink-900 sm:text-3xl">
-            {firstName ? t("greetingNamed", { period: period(now), name: firstName }) : t("greeting", { period: period(now) })}
-          </h1>
-          <p className="mt-1 text-ink-500">{t("subtitle")}</p>
-        </div>
-        <Link
-          href="/customer/emergency"
-          className="inline-flex items-center gap-1.5 rounded-full border border-danger-200 bg-danger-50 px-4 py-2 text-xs font-bold text-danger-700 transition-colors hover:bg-danger-600 hover:text-white"
-        >
-          <Siren className="size-3.5" />
-          {tEmer("cta")}
-        </Link>
-      </div>
+      <PageHeader
+        eyebrow={now ? f.longDay(localDayKey(now)) : undefined}
+        title={firstName ? t("greetingNamed", { period: period(now), name: firstName }) : t("greeting", { period: period(now) })}
+        description={t("subtitle")}
+        actions={
+          <Link
+            href="/customer/emergency"
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-danger-200 bg-danger-50/70 px-4 text-sm font-bold text-danger-700 transition-colors hover:bg-danger-100/70"
+          >
+            <Siren className="size-4 shrink-0" />
+            <span>{tEmer("cta")}</span>
+            <ArrowRight className="rtl:-scale-x-100 size-3.5" />
+          </Link>
+        }
+      />
 
       {/* At-a-glance metrics */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
@@ -274,118 +285,173 @@ export default function CustomerHome() {
         />
       </div>
 
-      {/* Quick-Care planner + live visit / quick actions */}
-      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[1.55fr_1fr]">
-        <div className="space-y-5">
-          <section className="cs-tint-card rounded-2xl border border-ink-100 bg-white p-5 shadow-card sm:p-6">
-            <h2 className="text-base font-extrabold text-ink-900 sm:text-lg">{t("servicesTitle")}</h2>
-            <p className="mt-0.5 text-xs text-ink-500 sm:text-sm">
-              Choose care type, location, and preferred time — we&apos;ll carry your details straight into booking.
-            </p>
+      {/* Quick-Care planner + live visit / available caregivers */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.55fr_1fr] lg:items-stretch">
+        <div className="flex flex-col gap-5">
+          <section className="cs-tint-card flex flex-1 flex-col justify-between rounded-2xl border border-ink-100 bg-white p-5 shadow-card sm:p-6">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold text-ink-900 sm:text-lg">{t("servicesTitle")}</h2>
+                  <p className="mt-0.5 text-xs text-ink-500 sm:text-sm">
+                    Select a care type, location, and preferred slot to find matching professionals.
+                  </p>
+                </div>
+                <Link href="/customer/caregivers" className="text-xs font-bold text-brand-700 hover:underline">
+                  {t("quickActions.findCare")}
+                </Link>
+              </div>
 
-            {/* Clean service pills */}
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-              {QUICK_SERVICES.map(({ specialty, icon: Icon }) => {
-                const activePill = selectedSpecialty === specialty;
+            {/* Interactive Specialty Tiles (2x3) */}
+            <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+              {QUICK_SERVICES.map(({ specialty, icon: Icon, tint }) => {
+                const activeTile = selectedSpecialty === specialty;
                 const label = specialty === "ALL" ? tFind("all") : L.specialty(specialty);
+                const desc = specialty === "ALL" ? tFind("resultsTitle") : t(`services.${specialty}`);
                 return (
                   <button
                     key={specialty}
                     type="button"
                     onClick={() => setSelectedSpecialty(specialty)}
                     className={clsx(
-                      "inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-bold transition-all sm:text-sm",
-                      activePill
-                        ? "bg-brand-700 text-white shadow-xs"
-                        : "bg-ink-50 text-ink-700 hover:bg-brand-50 hover:text-brand-800",
+                      "group relative flex flex-col items-start rounded-2xl border p-3.5 text-start transition-all",
+                      activeTile
+                        ? "border-brand-500 bg-brand-50/70 shadow-xs ring-2 ring-brand-500/15"
+                        : "border-ink-100 bg-white/70 hover:border-brand-300 hover:bg-white",
                     )}
                   >
-                    <Icon className={clsx("size-4", activePill ? "text-white" : "text-brand-600")} />
-                    <span>{label}</span>
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span className={clsx("flex size-9 items-center justify-center rounded-xl transition-transform group-hover:scale-105", activeTile ? "bg-brand-700 text-white" : tint)}>
+                        <Icon className="size-4" />
+                      </span>
+                      {activeTile && (
+                        <span className="flex size-5 items-center justify-center rounded-full bg-brand-700 text-white">
+                          <Check className="size-3" />
+                        </span>
+                      )}
+                    </div>
+                    <span className={clsx("mt-2.5 text-sm font-extrabold", activeTile ? "text-brand-900" : "text-ink-900")}>
+                      {label}
+                    </span>
+                    <span className="mt-0.5 line-clamp-1 text-[11px] text-ink-500">{desc}</span>
                   </button>
                 );
               })}
             </div>
 
-            {/* Location + Date + Time aligned cleanly on one row */}
-            <div className="mt-5 grid grid-cols-1 gap-3 border-t border-ink-100 pt-5 sm:grid-cols-12">
-              <div className="sm:col-span-5">
-                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-ink-600">
-                  <MapPin className="size-3.5 text-brand-600" />
-                  Location
-                </label>
-                {addressOptions.length > 0 ? (
-                  <Select
-                    aria-label="Select saved address"
-                    placeholder="All areas"
-                    isClearable
-                    isSearchable
-                    value={selectedAddressId}
-                    onChange={setSelectedAddressId}
-                    options={addressOptions}
-                  />
-                ) : (
-                  <Link
-                    href="/customer/account/addresses"
-                    className="flex h-10 items-center gap-2 rounded-lg border border-dashed border-ink-200 px-3 text-xs font-semibold text-ink-600 transition-colors hover:border-brand-400 hover:text-brand-700"
-                  >
-                    <MapPin className="size-3.5 text-brand-600" />
-                    Add home address
-                  </Link>
-                )}
-              </div>
-
-              <div className="sm:col-span-4">
-                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-ink-600">
-                  <Calendar className="size-3.5 text-brand-600" />
-                  Date
-                </label>
-                <DatePicker
-                  aria-label="Preferred visit date"
-                  placeholder="Select date"
-                  min={today || undefined}
-                  value={selectedDate}
-                  onChange={handleDateChange}
-                />
-              </div>
-
-              <div className="sm:col-span-3">
-                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-ink-600">
-                  <Clock3 className="size-3.5 text-brand-600" />
-                  Time
-                </label>
-                <TimePicker
-                  aria-label="Preferred visit time"
-                  min={isTodaySelected ? earliestToday : undefined}
-                  value={effectiveFrom}
-                  onChange={setSelectedFrom}
-                />
-              </div>
             </div>
 
-            {/* Compact formatted schedule preview + Find professionals CTA */}
-            <div className="mt-5 flex flex-col items-stretch justify-between gap-3 border-t border-ink-100 pt-4 sm:flex-row sm:items-center">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-ink-600">
-                {selectedDate && now ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1.5 font-semibold text-brand-800">
+            <div>
+              {/* Location + Date + From / To aligned cleanly */}
+              <div className="mt-4 grid grid-cols-1 gap-3 border-t border-ink-100 pt-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-ink-600">
+                    <MapPin className="size-3.5 text-brand-600" />
+                    Location
+                  </label>
+                  {addressOptions.length > 0 ? (
+                    <Select
+                      aria-label="Select saved address"
+                      placeholder="All areas"
+                      isClearable
+                      isSearchable
+                      value={selectedAddressId}
+                      onChange={setSelectedAddressId}
+                      options={addressOptions}
+                    />
+                  ) : (
+                    <Link
+                      href="/customer/account/addresses"
+                      className="flex h-10 items-center gap-2 rounded-lg border border-dashed border-ink-200 px-3 text-xs font-semibold text-ink-600 transition-colors hover:border-brand-400 hover:text-brand-700"
+                    >
+                      <MapPin className="size-3.5 text-brand-600" />
+                      Add home address
+                    </Link>
+                  )}
+                </div>
+
+                <div>
+                  <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-ink-600">
+                    <Calendar className="size-3.5 text-brand-600" />
+                    Date
+                  </label>
+                  <DatePicker
+                    aria-label="Preferred visit date"
+                    placeholder="Any date"
+                    min={today || undefined}
+                    value={selectedDate}
+                    onChange={handleDateChange}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-ink-600">
                     <Clock3 className="size-3.5 text-brand-600" />
-                    <span>{f.relativeDay(selectedDate, now)}</span>
-                    <span className="text-brand-400">·</span>
-                    <span className="tabular">{f.timeWindow(effectiveFrom, effectiveTo)}</span>
-                  </span>
-                ) : (
-                  <span className="text-ink-400">Pick a date &amp; time for your visit</span>
-                )}
+                    From
+                  </label>
+                  <TimePicker
+                    aria-label="Preferred visit start time"
+                    placeholder="Any time"
+                    min={isTodaySelected ? earliestToday : undefined}
+                    value={effectiveFrom}
+                    onChange={handleFromChange}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-ink-600">
+                    <Clock3 className="size-3.5 text-brand-600" />
+                    To
+                  </label>
+                  <TimePicker
+                    aria-label="Preferred visit end time"
+                    placeholder="End time"
+                    min={effectiveFrom || (isTodaySelected ? earliestToday : undefined)}
+                    value={effectiveTo}
+                    onChange={setSelectedTo}
+                  />
+                </div>
               </div>
 
-              <button
-                type="button"
-                onClick={findProfessionals}
-                className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full bg-brand-700 px-6 text-sm font-bold text-white shadow-xs transition-colors hover:bg-brand-800 active:scale-[0.99]"
-              >
-                <span>Find professionals</span>
-                <ArrowRight className="rtl:-scale-x-100 size-4" />
-              </button>
+              {/* Compact formatted schedule preview + Find professionals CTA */}
+              <div className="mt-4 flex flex-col items-stretch justify-between gap-3 border-t border-ink-100 pt-4 sm:flex-row sm:items-center">
+                <div className="text-xs text-ink-600">
+                  {selectedDate && now ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="inline-flex items-center gap-1.5 font-semibold text-brand-800">
+                        <Clock3 className="size-3.5 text-brand-600" />
+                        <span>{f.relativeDay(selectedDate, now)}</span>
+                        {effectiveFrom && effectiveTo && (
+                          <>
+                            <span className="text-ink-300">·</span>
+                            <span className="tabular">{f.timeWindow(effectiveFrom, effectiveTo)}</span>
+                          </>
+                        )}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleClearSlot}
+                        className="font-semibold text-ink-400 underline-offset-2 hover:text-brand-700 hover:underline"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="text-ink-400">
+                      PMDC &amp; PNC verified · {tFind("trustSupport")} · {tFind("trustPricing")}
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={findProfessionals}
+                  className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-brand-700 px-6 text-sm font-bold text-white shadow-xs transition-all hover:bg-brand-800 active:scale-[0.99]"
+                >
+                  <span>Find professionals</span>
+                  <ArrowRight className="rtl:-scale-x-100 size-4" />
+                </button>
+              </div>
             </div>
           </section>
 
@@ -405,12 +471,12 @@ export default function CustomerHome() {
           )}
         </div>
 
-        {/* Live visit + quick actions */}
-        <div className="space-y-5">
+        {/* Right rail: Live Visit + Available Professionals Preview */}
+        <div className="flex flex-col gap-5">
           {active && (
-            <div className="cs-tint-card overflow-hidden rounded-2xl bg-white p-5 shadow-card">
+            <div className="cs-tint-card overflow-hidden rounded-2xl border border-brand-200 bg-white p-5 shadow-card">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 rounded-full bg-brand-100/80 px-2.5 py-1 text-[11px] font-bold tracking-wide text-brand-800 uppercase">
+                <span className="inline-flex items-center gap-2 text-xs font-bold tracking-wide text-brand-700 uppercase">
                   <span className="relative flex size-2">
                     <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-500 opacity-75" />
                     <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
@@ -449,20 +515,49 @@ export default function CustomerHome() {
             </div>
           )}
 
-          <Card className="p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-bold text-ink-900">{t("quickActions.title")}</h2>
-              <span className="flex size-8 items-center justify-center rounded-full bg-brand-50 text-brand-700">
-                <LayoutGrid className="size-4" />
-              </span>
-            </div>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <QuickAction href="/customer/caregivers" icon={Search} label={t("quickActions.findCare")} />
-              <QuickAction href="/customer/bookings" icon={CalendarCheck2} label={t("quickActions.bookings")} />
-              <QuickAction href="/customer/messages" icon={MessagesSquare} label={t("quickActions.messages")} />
-              <QuickAction href="/customer/account/payments" icon={Wallet} label={t("quickActions.payments")} />
-              <QuickAction href="/customer/account/patients" icon={Users} label={t("quickActions.patients")} />
-              <QuickAction href="/customer/account/addresses" icon={MapPin} label={t("quickActions.addresses")} />
+          {/* Top Verified Professionals preview */}
+          <Card className="flex flex-1 flex-col justify-between p-5">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-bold text-ink-900">{tFind("resultsTitle")}</h2>
+                <Link href="/customer/caregivers" className="text-xs font-bold text-brand-700 hover:underline">
+                  {tFind("all")} →
+                </Link>
+              </div>
+
+              {!featured.data ? (
+                <div className="mt-3 space-y-2.5">
+                  {[1, 2, 3].map((i) => (
+                    <Skeleton key={i} className="h-14 rounded-xl" />
+                  ))}
+                </div>
+              ) : featured.data.items.length === 0 ? (
+                <p className="mt-3 text-xs text-ink-500">{tFind("emptyTitle")}</p>
+              ) : (
+                <div className="mt-3 space-y-2.5">
+                  {featured.data.items.map((cg) => (
+                    <Link
+                      key={cg.id}
+                      href={`/customer/caregivers/${cg.id}`}
+                      className="group flex items-center gap-3 rounded-xl border border-ink-100 bg-white/70 p-3 transition-all hover:border-brand-300 hover:bg-white"
+                    >
+                      <Avatar name={cg.user.fullName} src={cg.photoUrl} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-bold text-ink-900 group-hover:text-brand-700">{cg.user.fullName}</p>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-500">
+                          <span>{L.specialty(cg.specialty)}</span>
+                          <span>·</span>
+                          <Rating average={cg.ratingAverage} count={cg.ratingCount} />
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-end">
+                        <p className="tabular text-xs font-extrabold text-ink-900">{formatMoney(cg.ratePerVisit)}</p>
+                        <p className="text-[10px] text-ink-400">per visit</p>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
             </div>
           </Card>
         </div>
@@ -488,7 +583,7 @@ export default function CustomerHome() {
             ))}
           </div>
         ) : upcoming.length === 0 ? (
-          <div className="cs-tint-card mt-4 flex flex-col items-start gap-3 rounded-xl border border-dashed border-ink-200 bg-white/70 p-6 sm:flex-row sm:items-center">
+          <div className="mt-4 flex flex-col items-start gap-3 rounded-xl border border-dashed border-ink-200 bg-white/70 p-6 sm:flex-row sm:items-center">
             <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700">
               <CalendarCheck2 className="size-5" />
             </span>
@@ -512,7 +607,7 @@ export default function CustomerHome() {
                 <Link
                   key={v.id}
                   href={`/customer/bookings/${b.id}?visit=${v.id}`}
-                  className="cs-tint-card group flex h-full flex-col rounded-xl border border-ink-100 bg-white/70 p-4 transition-colors hover:border-brand-300 hover:bg-white"
+                  className="group flex h-full flex-col rounded-xl border border-ink-100 bg-white/70 p-4 transition-all hover:-translate-y-0.5 hover:border-brand-300 hover:bg-white hover:shadow-sm"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">

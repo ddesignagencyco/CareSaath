@@ -5,7 +5,6 @@ import clsx from "clsx";
 import {
   ArrowRight,
   CalendarCheck2,
-  CalendarDays,
   ChevronRight,
   Clock3,
   Inbox,
@@ -16,7 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Badge } from "@shared/ui/badge";
+import { PageHeader } from "@shared/page-header";
 import { Card } from "@shared/ui/card";
 import { EmptyState, ErrorState, Skeleton } from "@shared/ui/misc";
 import { useFmt } from "@shared/i18n/use-fmt";
@@ -59,27 +58,81 @@ export default function TodayPage() {
 
   return (
     <div className="space-y-6">
-      {/* Greeting header + compact secondary earnings pill */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wide text-brand-700 uppercase">
-            <CalendarDays className="size-3.5" />
-            {now ? f.longDay(localDayKey(now)) : "\u00A0"}
-          </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-ink-900 sm:text-3xl">
-            {firstName
-              ? t("greetingName", { greeting: t(`greeting.${greetingKey(now)}`), name: firstName })
-              : t(`greeting.${greetingKey(now)}`)}
-          </h1>
-        </div>
+      <PageHeader
+        eyebrow={now ? f.longDay(localDayKey(now)) : undefined}
+        title={
+          firstName
+            ? t("greetingName", { greeting: t(`greeting.${greetingKey(now)}`), name: firstName })
+            : t(`greeting.${greetingKey(now)}`)
+        }
+        actions={
+          <Link
+            href="/caregiver/earnings"
+            className="inline-flex h-10 items-center gap-2.5 rounded-xl border border-ink-200 bg-white px-3.5 text-sm font-bold text-ink-900 shadow-card transition-colors hover:border-brand-300"
+          >
+            <Wallet className="size-4 text-brand-700" />
+            <span className="tabular">{earnings.data ? f.money(earnings.data.availableAmount) : "–"}</span>
+            <ChevronRight className="rtl:-scale-x-100 size-3.5 text-ink-400" />
+          </Link>
+        }
+      />
+
+      {/* Top KPI strip — matching Customer & Admin dashboard rhythm */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+        <Link
+          href="/caregiver/requests"
+          className="cs-tint-card group flex flex-col justify-between rounded-2xl border border-ink-100 bg-white p-4 shadow-card transition-all duration-150 hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md sm:p-5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex size-9 items-center justify-center rounded-xl border border-ink-100 bg-ink-25 text-accent-700">
+              <Inbox className="size-4" />
+            </span>
+            <ChevronRight className="rtl:-scale-x-100 size-4 text-ink-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-600" />
+          </div>
+          <div className="mt-3">
+            <p className="tabular text-2xl font-extrabold tracking-tight text-ink-900 sm:text-3xl">
+              {requests.data ? pending.length : "–"}
+            </p>
+            <p className="mt-0.5 text-xs font-semibold text-ink-600">
+              {t("requestsWaiting", { count: pending.length })}
+            </p>
+          </div>
+        </Link>
+
+        <Link
+          href="/caregiver/visits"
+          className="cs-tint-card group flex flex-col justify-between rounded-2xl border border-ink-100 bg-white p-4 shadow-card transition-all duration-150 hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md sm:p-5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex size-9 items-center justify-center rounded-xl border border-ink-100 bg-ink-25 text-brand-700">
+              <Stethoscope className="size-4" />
+            </span>
+            <ChevronRight className="rtl:-scale-x-100 size-4 text-ink-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-600" />
+          </div>
+          <div className="mt-3">
+            <p className="tabular text-2xl font-extrabold tracking-tight text-ink-900 sm:text-3xl">
+              {visits.data ? todays.length : "–"}
+            </p>
+            <p className="mt-0.5 text-xs font-semibold text-ink-600">{t("schedule")}</p>
+          </div>
+        </Link>
 
         <Link
           href="/caregiver/earnings"
-          className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50/80 px-3.5 py-1.5 text-xs font-bold text-brand-800 transition-colors hover:bg-brand-100"
+          className="cs-tint-card group flex flex-col justify-between rounded-2xl border border-ink-100 bg-white p-4 shadow-card transition-all duration-150 hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md sm:p-5"
         >
-          <Wallet className="size-3.5 text-brand-700" />
-          <span className="tabular">{earnings.data ? f.money(earnings.data.availableAmount) : "–"}</span>
-          <ChevronRight className="rtl:-scale-x-100 size-3.5 text-brand-600" />
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex size-9 items-center justify-center rounded-xl border border-ink-100 bg-ink-25 text-brand-700">
+              <Wallet className="size-4" />
+            </span>
+            <ChevronRight className="rtl:-scale-x-100 size-4 text-ink-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-600" />
+          </div>
+          <div className="mt-3">
+            <p className="tabular text-2xl font-extrabold tracking-tight text-ink-900 sm:text-3xl">
+              {earnings.data ? f.money(earnings.data.availableAmount) : "–"}
+            </p>
+            <p className="mt-0.5 text-xs font-semibold text-ink-600">{t("availableToWithdraw")}</p>
+          </div>
         </Link>
       </div>
 
@@ -89,7 +142,7 @@ export default function TodayPage() {
           href={`/caregiver/visits/${active.id}`}
           className="group relative flex items-center gap-4 overflow-hidden rounded-2xl bg-gradient-to-r from-brand-700 via-brand-600 to-brand-800 p-4 text-white shadow-pop transition-all hover:shadow-lg active:scale-[0.99]"
         >
-          <div className="relative flex size-11 shrink-0 items-center justify-center rounded-xl bg-white/15 backdrop-blur-xs">
+          <div className="relative flex size-11 shrink-0 items-center justify-center rounded-xl bg-white/15">
             <span className="absolute -top-0.5 -end-0.5 flex size-3">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
               <span className="relative inline-flex size-3 rounded-full bg-emerald-400" />
@@ -97,14 +150,15 @@ export default function TodayPage() {
             <Navigation className="size-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] font-bold tracking-wider text-brand-200 uppercase">{L.visitCaregiver(active.status)}</span>
-              <span className="rounded-full bg-emerald-400/20 px-2 py-0.5 text-[10px] font-bold tracking-wide text-emerald-200 uppercase">Live</span>
+            <div className="flex items-center gap-2 text-[11px] font-bold tracking-wider text-brand-100 uppercase">
+              <span>{L.visitCaregiver(active.status)}</span>
+              <span className="text-brand-300">·</span>
+              <span className="text-emerald-200">Live</span>
             </div>
             <p className="truncate text-base font-bold text-white">{active.booking.patient.name}</p>
             <p className="truncate text-xs text-brand-100/90">{active.booking.address.addressLine}, {active.booking.address.city}</p>
           </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3.5 py-1.5 text-xs font-bold text-white backdrop-blur-xs transition-colors group-hover:bg-white/30">
+          <span className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-white px-4 text-xs font-bold text-brand-800 transition-colors group-hover:bg-brand-50">
             {t("continue")} <ArrowRight className="rtl:-scale-x-100 size-3.5" />
           </span>
         </Link>
@@ -126,7 +180,7 @@ export default function TodayPage() {
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-bold tracking-wide text-brand-700 uppercase">{t("nextVisit")}</p>
-                  <Badge tone="brand">{f.relativeDay(next.scheduledDate, now)}</Badge>
+                  <span className="text-xs font-bold text-ink-700">{f.relativeDay(next.scheduledDate, now)}</span>
                 </div>
                 <p className="mt-3 text-xl font-extrabold text-ink-900">{next.booking.patient.name}</p>
                 <p className="mt-0.5 inline-flex items-center gap-1.5 text-sm font-medium text-ink-600">

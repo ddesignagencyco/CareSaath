@@ -85,19 +85,17 @@ function Receipt({ id, onClose }: { id: string; onClose: () => void }) {
         <Skeleton className="h-48" />
       ) : (
         <div className="space-y-5">
-          <div className="flex items-center justify-between gap-3 rounded-xl bg-ink-25 p-4">
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-brand-200 bg-brand-50/70 p-4">
             <div>
-              <p className="text-xs font-bold tracking-wide text-ink-500 uppercase">{tr("amount")}</p>
-              <p className="tabular text-2xl font-extrabold text-ink-900">{formatMoney(p.amount)}</p>
+              <p className="text-[11px] font-bold tracking-wider text-brand-700 uppercase">{tr("amount")}</p>
+              <p className="tabular mt-0.5 text-3xl font-extrabold tracking-tight text-ink-900">{formatMoney(p.amount)}</p>
             </div>
-            <Badge tone={TONE[p.status]}>{statusText(p)}</Badge>
+            <Badge tone={TONE[p.status]} dot>{statusText(p)}</Badge>
           </div>
           <DetailList
             items={[
               { label: tr("method"), value: L.paymentMethod(p.method) },
               { label: tr("visitDate"), value: f.date(p.visit.scheduledDate.slice(0, 10)) },
-              { label: tr("caregiverShare"), value: <span className="tabular">{formatMoney(p.caregiverAmount)}</span> },
-              { label: tr("commission"), value: <span className="tabular">{formatMoney(p.commissionAmount)}</span> },
               {
                 label: tr("reference"),
                 value: p.gatewayRef ? (

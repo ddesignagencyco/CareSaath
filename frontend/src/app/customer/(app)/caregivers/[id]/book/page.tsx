@@ -97,11 +97,18 @@ function Choice({ selected, onClick, children }: { selected: boolean; onClick: (
       aria-checked={selected}
       onClick={onClick}
       className={clsx(
-        "flex w-full items-start gap-3 rounded-xl border-2 p-4 text-start transition-colors",
-        selected ? "border-brand-500 bg-brand-50/50" : "border-ink-100 bg-white hover:border-ink-200",
+        "flex w-full items-start gap-3.5 rounded-xl border-2 p-4 text-start transition-all duration-200",
+        selected
+          ? "cs-tint-card border-brand-500 shadow-card"
+          : "border-ink-100 bg-white hover:-translate-y-0.5 hover:border-ink-200 hover:shadow-card",
       )}
     >
-      <span className={clsx("mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border-2", selected ? "border-brand-600 bg-brand-600 text-white" : "border-ink-300")}>
+      <span
+        className={clsx(
+          "mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
+          selected ? "border-brand-600 bg-brand-600 text-white" : "border-ink-300",
+        )}
+      >
         {selected && <Check className="size-3" />}
       </span>
       <span className="min-w-0 flex-1">{children}</span>
@@ -143,23 +150,16 @@ export default function BookPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time default once patients load
     if (immediate && !patientId && patients.data?.length === 1) setPatientId(patients.data[0].id);
   }, [immediate, patientId, patients.data]);
-  const [start, setStart] = useState("");
+  const [start, setStart] = useState(() => search.get("date") ?? "");
   const [end, setEnd] = useState("");
   const [weekdays, setWeekdays] = useState<number[]>([1, 2, 3, 4, 5]);
-  const [from, setFrom] = useState("10:00");
-  const [to, setTo] = useState("11:00");
-  // Pre-fill date & time window when arriving from Home's Quick-Care planner.
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time prefill synced from URL
-    const presetDate = search.get("date");
+  const [from, setFrom] = useState(() => search.get("from") ?? "10:00");
+  const [to, setTo] = useState(() => {
     const presetFrom = search.get("from");
     const presetTo = search.get("to");
-    if (presetDate) setStart(presetDate);
-    if (presetFrom) {
-      setFrom(presetFrom);
-      setTo(presetTo || plusOneHour(presetFrom));
-    }
-  }, [search]);
+    if (presetTo) return presetTo;
+    return presetFrom ? plusOneHour(presetFrom) : "11:00";
+  });
   const [promo, setPromo] = useState("");
   const [promoError, setPromoError] = useState<string | null>(null);
   const [applied, setApplied] = useState<PromoQuote | null>(null);
@@ -356,23 +356,47 @@ export default function BookPage() {
         </Card>
       )}
 
-      <ol className="grid grid-cols-4 gap-2" aria-label={t("stepsLabel")}>
-        {STEPS.map((key, i) => (
-          <li key={key} aria-current={i === step ? "step" : undefined}>
-            <button
-              type="button"
-              onClick={() => i < step && setStep(i)}
-              disabled={i >= step}
-              aria-label={t(`steps.${key}`)}
-              className={clsx("block w-full text-start", i < step && "cursor-pointer")}
-            >
-              <span className={clsx("block h-1.5 rounded-full transition-colors", i <= step ? "bg-brand-600" : "bg-ink-200")} />
-              <span className={clsx("mt-1.5 block text-xs font-semibold transition-colors", i <= step ? "text-ink-900" : "text-ink-400", i < step && "hover:text-brand-700")}>
-                {t(`steps.${key}`)}
-              </span>
-            </button>
-          </li>
-        ))}
+      <ol className="grid grid-cols-4 gap-2 sm:gap-3" aria-label={t("stepsLabel")}>
+        {STEPS.map((key, i) => {
+          const done = i < step;
+          const active = i === step;
+          return (
+            <li key={key} aria-current={active ? "step" : undefined}>
+              <button
+                type="button"
+                onClick={() => done && setStep(i)}
+                disabled={!done}
+                aria-label={t(`steps.${key}`)}
+                className={clsx("group block w-full text-start", done && "cursor-pointer")}
+              >
+                <span className={clsx("block h-1.5 rounded-full transition-colors", i <= step ? "bg-brand-600" : "bg-ink-200")} />
+                <span className="mt-2 flex items-center gap-1.5">
+                  <span
+                    className={clsx(
+                      "flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold transition-colors",
+                      done
+                        ? "bg-brand-600 text-white"
+                        : active
+                          ? "bg-brand-50 text-brand-700 ring-1 ring-brand-300"
+                          : "bg-ink-100 text-ink-400",
+                    )}
+                  >
+                    {done ? <Check className="size-3" /> : i + 1}
+                  </span>
+                  <span
+                    className={clsx(
+                      "truncate text-xs font-semibold transition-colors",
+                      i <= step ? "text-ink-900" : "text-ink-400",
+                      done && "group-hover:text-brand-700",
+                    )}
+                  >
+                    {t(`steps.${key}`)}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
       </ol>
 
       <Card className="p-5 sm:p-6">

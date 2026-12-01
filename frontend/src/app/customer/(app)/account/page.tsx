@@ -115,10 +115,13 @@ export default function AccountPage() {
                 ) : (
                   <Avatar name={t("you")} size="lg" />
                 )}
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="truncate text-lg font-extrabold text-ink-900">{profile?.fullName || t("addName")}</p>
-                  <p className="tabular text-sm text-ink-500">{profile ? formatPkMobile(profile.phone) : " "}</p>
-                  {profile && <p className="mt-0.5 text-xs text-ink-400">{t("memberSince", { date: f.date(profile.createdAt) })}</p>}
+                  <p className="tabular mt-0.5 text-sm text-ink-500">{profile ? formatPkMobile(profile.phone) : " "}</p>
+                  <p className="mt-0.5 text-xs text-ink-400">
+                    {ts("role")}
+                    {profile ? ` · ${t("memberSince", { date: f.date(profile.createdAt) })}` : ""}
+                  </p>
                 </div>
               </div>
               <div className="pt-5">

@@ -733,12 +733,12 @@ export class VisitsService {
     );
     // Keep the caregiver's real last-known GPS in sync so a brief gap or Render
     // restart never drops the live route back to null.
-    this.prisma.caregiverProfile
-      .update({
+    void Promise.resolve(
+      this.prisma.caregiverProfile.update({
         where: { id: caregiverId },
         data: { currentLat: dto.lat, currentLng: dto.lng, locationUpdatedAt: now },
-      })
-      .catch(() => undefined);
+      }),
+    ).catch(() => undefined);
     this.realtime?.emit({ users: [visit.booking.customerId] }, RealtimeEvents.visitLocation, payload);
     return { ok: true as const };
   }

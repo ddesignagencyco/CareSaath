@@ -816,13 +816,18 @@ export class CaregiversService {
       if (!Number.isNaN(parsedDate.getTime())) {
         const dayOfWeek = parsedDate.getUTCDay();
         availabilityFilter = {
-          availabilityRules: {
-            some: {
-              dayOfWeek,
-              startTime: { lte: query.timeWindowStart! },
-              endTime: { gte: query.timeWindowEnd! },
+          OR: [
+            { availabilityRules: { none: {} } },
+            {
+              availabilityRules: {
+                some: {
+                  dayOfWeek,
+                  startTime: { lte: query.timeWindowStart! },
+                  endTime: { gte: query.timeWindowEnd! },
+                },
+              },
             },
-          },
+          ],
           availabilityBlocks: {
             none: {
               startDate: { lte: parsedDate },
