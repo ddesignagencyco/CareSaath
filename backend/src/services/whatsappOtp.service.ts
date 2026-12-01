@@ -43,6 +43,10 @@ const SESSION_TTL_DAYS = 30;
 const SESSION_TTL_MS = SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
 const EXPIRY_WARNING_MS = 24 * 60 * 60 * 1000; // Notify admins 1 day before 30-day expiry
 const MONITOR_INTERVAL_MS = 60 * 60 * 1000; // Check expiry & prune stale E2EE keys every 1 hour
+const MAX_RECONNECT_DELAY_MS = 5 * 60 * 1000; // Cap exponential backoff at 5 minutes
+const VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // Refresh WA Web version every 6 hours
+const FORCE_VERSION_REFRESH_MIN_MS = 30 * 60 * 1000; // Rate-limit 405-triggered version fetches
+const WA_CONNECT_FAILURE_STATUS = 405;
 
 let prismaRef: PrismaService | null = null;
 let emailRef: EmailService | null = null;
@@ -58,6 +62,10 @@ let lastDisconnectReason: string | null = null;
 let sessionMeta: BaileysSessionMeta | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let monitorTimer: ReturnType<typeof setInterval> | null = null;
+let reconnectAttempts = 0;
+let cachedWaVersion: [number, number, number] | undefined;
+let cachedWaVersionAt = 0;
+let shouldRefreshWaVersion = false;
 
 export interface SendWhatsAppOtpOptions {
   /** 'LOGIN' | 'SIGNUP' | 'TEST' | custom purpose */
@@ -136,6 +144,76 @@ function clearReconnectTimer(): void {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
+}
+
+/**
+ * Computes exponential backoff delay with jitter so transient disconnects or
+ * 405/503 throttling never hammer WhatsApp every 3 seconds.
+ */
+export function computeWhatsAppReconnectDelayMs(
+  statusCode: number | undefined,
+  attempt: number,
+  jitterFactor = Math.random(),
+): number {
+  const safeAttempt = Math.max(0, Math.floor(attempt));
+  if (statusCode === DisconnectReason.restartRequired && safeAttempt === 0) {
+    return 1500;
+  }
+
+  let baseMs = 3000;
+  if (statusCode === WA_CONNECT_FAILURE_STATUS || statusCode === DisconnectReason.forbidden) {
+    baseMs = 15_000;
+  } else if (statusCode === DisconnectReason.connectionReplaced) {
+    baseMs = 30_000;
+  }
+
+  const rawMs = Math.min(MAX_RECONNECT_DELAY_MS, baseMs * 2 ** Math.min(safeAttempt, 8));
+  const clampedJitter = Math.max(0, Math.min(1, jitterFactor));
+  return Math.round(rawMs * (1 + clampedJitter * 0.15));
+}
+
+function scheduleReconnect(statusCode?: number, logPrefix?: string): void {
+  const attempt = reconnectAttempts;
+  reconnectAttempts += 1;
+  if (statusCode === WA_CONNECT_FAILURE_STATUS) {
+    shouldRefreshWaVersion = true;
+  }
+
+  const delayMs = computeWhatsAppReconnectDelayMs(statusCode, attempt);
+  const secondsLabel = delayMs >= 60_000
+    ? `${(delayMs / 60_000).toFixed(1)}m`
+    : `${Math.round(delayMs / 1000)}s`;
+  console.warn(
+    `[WhatsAppOTP] ${logPrefix ?? `Connection closed (status=${statusCode ?? 'unknown'})`}. Reconnecting in ${secondsLabel} (attempt ${attempt + 1})...`,
+  );
+
+  clearReconnectTimer();
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    void initWhatsApp();
+  }, delayMs);
+}
+
+async function getCachedWaVersion(): Promise<[number, number, number] | undefined> {
+  const now = Date.now();
+  const ageMs = now - cachedWaVersionAt;
+  const cacheValid = cachedWaVersion && ageMs < VERSION_CACHE_TTL_MS;
+  const allowForcedRefresh = shouldRefreshWaVersion && ageMs >= FORCE_VERSION_REFRESH_MIN_MS;
+
+  if (cacheValid && !allowForcedRefresh) {
+    return cachedWaVersion;
+  }
+
+  shouldRefreshWaVersion = false;
+  try {
+    const { version } = await fetchLatestBaileysVersion();
+    cachedWaVersion = version;
+    cachedWaVersionAt = now;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[WhatsAppOTP] Version lookup failed (${msg}); using cached version.`);
+  }
+  return cachedWaVersion;
 }
 
 function formatJidToPhone(jid: string | undefined): string {
@@ -301,13 +379,14 @@ export async function initWhatsApp(
     }
 
     const { state, saveCreds } = await usePrismaAuthState(prismaRef);
-    const { version } = await fetchLatestBaileysVersion();
+    const version = await getCachedWaVersion();
 
     const socket = makeWASocket({
-      version,
+      ...(version ? { version } : {}),
       auth: state,
       logger: pino({ level: 'silent' }),
       syncFullHistory: false,
+      keepAliveIntervalMs: 30_000,
     });
 
     sock = socket;
@@ -343,6 +422,8 @@ export async function initWhatsApp(
 
       if (connection === 'open') {
         isConnected = true;
+        reconnectAttempts = 0;
+        shouldRefreshWaVersion = false;
         connectionState = 'connected';
         latestQrDataUrl = null;
         latestQrUpdatedAt = null;
@@ -384,12 +465,9 @@ export async function initWhatsApp(
         if (statusCode !== DisconnectReason.loggedOut) {
           connectionState = 'disconnected';
           lastDisconnectReason = `Connection closed (status=${statusCode ?? 'unknown'})`;
-          console.warn(`[WhatsAppOTP] ${lastDisconnectReason}. Reconnecting in 3s...`);
-          clearReconnectTimer();
-          reconnectTimer = setTimeout(() => {
-            void initWhatsApp();
-          }, 3000);
+          scheduleReconnect(statusCode, lastDisconnectReason);
         } else {
+          reconnectAttempts = 0;
           sock = null;
           connectionState = 'logged_out';
           latestQrDataUrl = null;
@@ -410,11 +488,7 @@ export async function initWhatsApp(
     connectionState = 'disconnected';
     const msg = err instanceof Error ? err.message : String(err);
     lastDisconnectReason = msg;
-    console.warn(`[WhatsAppOTP] Initialization failed: ${msg}. Retrying in 5s...`);
-    clearReconnectTimer();
-    reconnectTimer = setTimeout(() => {
-      void initWhatsApp();
-    }, 5000);
+    scheduleReconnect(undefined, `Initialization failed: ${msg}`);
   } finally {
     isInitializing = false;
   }
@@ -458,6 +532,7 @@ export async function requestWhatsAppPairingCode(phone: string): Promise<string>
  */
 export async function reconnectWhatsApp(): Promise<WhatsAppAdminStatus> {
   clearReconnectTimer();
+  reconnectAttempts = 0;
   const prevSock = sock;
   sock = null;
   if (prevSock) {
@@ -483,6 +558,7 @@ export async function reconnectWhatsApp(): Promise<WhatsAppAdminStatus> {
  */
 export async function logoutWhatsApp(): Promise<void> {
   clearReconnectTimer();
+  reconnectAttempts = 0;
   const prevSock = sock;
   sock = null;
   if (prevSock) {
