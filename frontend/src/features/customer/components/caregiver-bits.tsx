@@ -95,6 +95,12 @@ export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQu
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
             {c.badge && <TierBadge badge={c.badge} />}
             <VerifiedTag />
+            {c.onActiveVisit && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-warning-50 px-2 py-0.5 text-[11px] font-semibold text-warning-800 ring-1 ring-warning-200">
+                <span className="size-1.5 rounded-full bg-warning-500" />
+                {t("onActiveVisit")}
+              </span>
+            )}
           </div>
           <div className="mt-1.5">
             <Rating average={c.ratingAverage} count={c.ratingCount} />
@@ -143,7 +149,7 @@ export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQu
 }
 
 export function useCaregiver(id: string | undefined) {
-  return useQuery({ queryKey: [...keys.caregivers, "profile", id], queryFn: () => caregiversApi.get(id!), enabled: !!id, staleTime: 5 * 60_000 });
+  return useQuery({ queryKey: [...keys.caregivers, "profile", id], queryFn: () => caregiversApi.get(id!), enabled: !!id, staleTime: 30_000 });
 }
 
 /** Public profiles for a set of caregiver ids (bookings only carry the id). */

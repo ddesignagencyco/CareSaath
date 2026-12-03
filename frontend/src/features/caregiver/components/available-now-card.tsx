@@ -7,7 +7,7 @@ import { useTranslations } from "next-intl";
 import { useAction } from "@shared/api/use-action";
 import { Card } from "@shared/ui/card";
 import { Switch } from "@shared/ui/switch";
-import { availabilityApi, profileApi } from "@/features/caregiver/lib/api/caregiver";
+import { profileApi } from "@/features/caregiver/lib/api/caregiver";
 import { keys } from "@/features/caregiver/lib/api/keys";
 import { useLocationSharing } from "@/features/caregiver/lib/use-live-location";
 
@@ -24,7 +24,7 @@ export function AvailableNowCard() {
   const on = profile.data?.acceptingImmediate ?? false;
   const live = profile.data?.availableNow ?? false;
 
-  const toggle = useAction((available: boolean) => availabilityApi.setAvailableNow(available), {
+  const toggle = useAction((available: boolean) => profileApi.setAvailableNow(available), {
     invalidate: [keys.profile],
     success: null,
     onSuccess: (_result, available) => {

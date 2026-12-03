@@ -45,10 +45,10 @@ function callRow(overrides: Partial<BackendChatMessage> = {}): BackendChatMessag
   });
 }
 
-function transport(items: BackendChatMessage[], myUserId = ME): ChatTransport {
+function transport(items: BackendChatMessage[], myUserId = ME, activeBookingId: string | null = "b-1"): ChatTransport {
   return {
     myUserId,
-    threads: [{ id: PEER, name: "Nurse", role: "", activeBookingId: "b-1", bookingIds: ["b-1"], peerUserId: PEER }],
+    threads: [{ id: PEER, name: "Nurse", role: "", activeBookingId, bookingIds: ["b-1"], visitId: activeBookingId ? "v-1" : undefined, peerUserId: PEER }],
     threadsLoaded: true,
     listMessages: vi.fn().mockResolvedValue(items),
     send: vi.fn().mockResolvedValue({} as BackendChatMessage),
@@ -150,5 +150,17 @@ describe("call-log entries in the web chat thread", () => {
     await renderThread([callRow({ callStatus: "ENDED", durationSec: 125 })], ME, "Incoming call");
     expect(screen.getByText("Incoming call")).toBeTruthy();
     expect(screen.getByText("· 02:05")).toBeTruthy();
+  });
+
+  it("hides message input and call button once the booking is completed (read-only)", async () => {
+    renderWithProviders(
+      <ChatProvider scope="customer" transport={transport([row({ id: "m-1", body: "done", createdAt: "2026-11-18T10:00:00.000Z" })], ME, null)}>
+        <Harness />
+      </ChatProvider>,
+    );
+    await waitFor(() => expect(screen.getByText("done")).toBeTruthy());
+    expect(screen.queryByPlaceholderText("Message")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Voice call" })).toBeNull();
+    expect(screen.getByText(/messaging and calls are closed/i)).toBeTruthy();
   });
 });

@@ -4,16 +4,12 @@
  */
 import type {
   AppNotification,
-  Availability,
-  AvailabilityBlock,
-  AvailabilityRuleInput,
   BookingDetail,
   CaregiverBookingListItem,
   CaregiverBookingStatus,
   CaregiverPaymentRow,
   CaregiverPayoutRequest,
   CaregiverProfileRow,
-  CaregiverServiceArea,
   CaregiverVisitDetail,
   CreateMedicalOrderInput,
   MedicalOrder,
@@ -29,7 +25,6 @@ import type {
   PayoutRequestRow,
   RegisterCaregiverInput,
   SafetyIncidentRow,
-  ServiceAreaInput,
   SosInput,
   SosResult,
   UpdateCaregiverProfileInput,
@@ -77,25 +72,9 @@ export const profileApi = {
   photoUrl: () => (http.get<{ url: string }>("/caregiver/photo/url")),
   /** PATCH /caregiver/location — share live location so nearby families can book an immediate visit. */
   updateLocation: (lat: number, lng: number) => (http.patch<void>("/caregiver/location", { lat, lng })),
-  /** GET /caregiver/service-areas — sub-city coverage zones (empty = whole city). */
-  serviceAreas: () => (http.get<CaregiverServiceArea[]>("/caregiver/service-areas")),
-  /** PUT /caregiver/service-areas — full replace of the coverage zones (empty list = whole-city coverage). */
-  setServiceAreas: (areas: ServiceAreaInput[]) =>
-    http.put<CaregiverServiceArea[]>("/caregiver/service-areas", { areas }),
-};
-
-export const availabilityApi = {
   /** PUT /caregiver/available-now — opt in/out of immediate (ASAP/emergency) requests. */
   setAvailableNow: (available: boolean) =>
     http.put<{ acceptingImmediate: boolean; availableNow: boolean; locationUpdatedAt: string | null }>("/caregiver/available-now", { available }),
-  /** GET /caregiver/availability */
-  get: () => (http.get<Availability>("/caregiver/availability")),
-  /** PUT /caregiver/availability — full replace. */
-  put: (rules: AvailabilityRuleInput[]) => (http.put<Availability>("/caregiver/availability", { rules })),
-  /** POST /caregiver/availability/blocks */
-  addBlock: (dto: { startDate: string; endDate: string; reason?: string }) => (http.post<AvailabilityBlock>("/caregiver/availability/blocks", dto)),
-  /** DELETE /caregiver/availability/blocks/:id */
-  deleteBlock: (id: string) => (http.delete<{ ok: true }>(`/caregiver/availability/blocks/${id}`)),
 };
 
 export const bookingsApi = {

@@ -124,6 +124,16 @@ export class PromoQuoteQueryDto {
   @ApiProperty({ format: 'uuid', description: 'Caregiver whose visit rate the discount is applied to' })
   @IsUUID()
   caregiverId!: string;
+
+  @ApiPropertyOptional({
+    example: 300000,
+    description: 'Optional customer-offered rate per visit (paisa); bounded by the caregiver pricing bracket.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1000)
+  @Type(() => Number)
+  offeredRate?: number;
 }
 
 /** A PERCENT promo is capped at 100 and the validity window must be forward in time. */
@@ -238,21 +248,32 @@ export class PromosService {
   async previewForCaregiver(customerId: string, query: PromoQuoteQueryDto) {
     const caregiver = await this.prisma.caregiverProfile.findFirst({
       where: { id: query.caregiverId, verificationStatus: 'APPROVED', user: { status: 'ACTIVE' } },
-      select: { ratePerVisit: true },
+      select: { ratePerVisit: true, minRatePerVisit: true, maxRatePerVisit: true },
     });
     if (!caregiver) {
       throw new NotFoundException('Caregiver not available');
     }
+    let baseRate = caregiver.ratePerVisit;
+    if (query.offeredRate !== undefined) {
+      const minAllowed = caregiver.minRatePerVisit ?? caregiver.ratePerVisit;
+      if (query.offeredRate < minAllowed) {
+        throw new BadRequestException('Offered fee cannot be less than the caregiver minimum fee');
+      }
+      if (caregiver.maxRatePerVisit !== null && query.offeredRate > caregiver.maxRatePerVisit) {
+        throw new BadRequestException('Offered fee cannot exceed the caregiver maximum fee');
+      }
+      baseRate = query.offeredRate;
+    }
     const { promo, discountAmount } = await this.quote(
       query.code,
-      caregiver.ratePerVisit,
+      baseRate,
       new Date(),
       customerId,
     );
     return {
       code: promo.code,
       discountAmount,
-      perVisitAfterDiscount: caregiver.ratePerVisit - discountAmount,
+      perVisitAfterDiscount: baseRate - discountAmount,
     };
   }
 

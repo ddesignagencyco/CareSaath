@@ -33,7 +33,6 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import {
-  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsDateString,
@@ -47,7 +46,6 @@ import {
   MaxLength,
   Min,
   MinLength,
-  ValidateNested,
 } from 'class-validator';
 import {
   LicenseBody,
@@ -77,8 +75,8 @@ import { RealtimeService } from '../realtime/realtime.service.js';
 import { StorageService, withFileUrl } from '../common/storage/storage.module.js';
 import { Paginated, paginate } from '../common/dto/pagination.js';
 import { PlatformConfigModule, ConfigService } from '../config/platform-config.module.js';
-import { todayInPakistan } from '../availability/availability.module.js';
 import { distanceMeters } from '../common/geo.js';
+import { imminentConfirmedVisitWhere, todayInPakistan } from '../common/pakistan-time.js';
 import { resolveCaregiverBadge } from './badge.js';
 
 /** ERD §3.1 / TRD §9: caregiver CNIC is stored encrypted at rest. */
@@ -279,65 +277,20 @@ export class SetAvailableNowDto {
   available!: boolean;
 }
 
-export class ServiceAreaDto {
-  @ApiProperty({ example: 'Lahore', description: 'City this zone is within (must be one of serviceCities)' })
-  @IsString()
-  @MinLength(1)
-  @MaxLength(80)
-  city!: string;
-
-  @ApiPropertyOptional({ example: 'DHA Phase 5', description: 'Display label for the zone (not matched on)' })
-  @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  label?: string;
-
-  @ApiProperty({ example: 31.4697 })
-  @IsNumber()
-  @Min(-90)
-  @Max(90)
-  lat!: number;
-
-  @ApiProperty({ example: 74.4142 })
-  @IsNumber()
-  @Min(-180)
-  @Max(180)
-  lng!: number;
-
-  @ApiPropertyOptional({ example: 5000, default: 5000, description: 'Coverage radius around the point, in metres' })
-  @IsOptional()
-  @IsInt()
-  @Min(100)
-  @Max(50_000)
-  radiusMeters?: number;
-}
-
-export class SetServiceAreasDto {
-  @ApiProperty({
-    type: [ServiceAreaDto],
-    description: 'Full replace of sub-city coverage zones. An empty list means "whole city" coverage for every serviceCities entry.',
-  })
-  @IsArray()
-  @ArrayMaxSize(100)
-  @ValidateNested({ each: true })
-  @Type(() => ServiceAreaDto)
-  areas!: ServiceAreaDto[];
-}
-
 export class SearchQueryDto {
   @ApiPropertyOptional({ enum: Specialty, example: Specialty.NURSING, description: 'Filter by specialty' })
   @IsOptional()
   @IsEnum(Specialty)
   specialty?: Specialty;
 
-  @ApiPropertyOptional({ example: 'Lahore', description: 'Filter by pilot city' })
+  @ApiPropertyOptional({ example: 'Lahore', description: 'Filter by service city' })
   @IsOptional()
   @IsString()
   city?: string;
 
   @ApiPropertyOptional({
     example: 31.4697,
-    description: 'Customer address latitude. With lng, narrows results to caregivers whose sub-city zones (if any) actually cover this point, not just the city.',
+    description: 'Customer latitude (used with lng for nearby-now urgent search).',
   })
   @IsOptional()
   @Type(() => Number)
@@ -346,7 +299,7 @@ export class SearchQueryDto {
   @Max(90)
   lat?: number;
 
-  @ApiPropertyOptional({ example: 74.4142, description: 'Customer address longitude (see lat).' })
+  @ApiPropertyOptional({ example: 74.4142, description: 'Customer longitude (used with lat for nearby-now urgent search).' })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
@@ -395,11 +348,12 @@ export class SearchQueryDto {
   limit = 20;
 }
 
-/** A caregiver actively engaged with a patient right now (mirrors BookingsModule): can't take an ASAP request. */
+/** A caregiver actively engaged with a patient or pending checkout completion right now (mirrors BookingsModule): can't take an ASAP request. */
 const ON_VISIT_STATUSES: VisitStatus[] = [
   VisitStatus.EN_ROUTE,
   VisitStatus.CHECKED_IN,
   VisitStatus.IN_PROGRESS,
+  VisitStatus.CHECKED_OUT,
 ];
 
 /** A caregiver's rate must sit within the bracket they set for themselves. */
@@ -608,105 +562,6 @@ export class CaregiversService {
     return updated;
   }
 
-  /** Sub-city coverage zones, so search/booking can tell which part of a city a caregiver actually serves. */
-  async listServiceAreas(user: AuthUser) {
-    const profile = await this.prisma.caregiverProfile.findUnique({
-      where: { userId: user.sub },
-      select: { id: true },
-    });
-    if (!profile) {
-      throw new NotFoundException('Caregiver profile not found');
-    }
-    return this.prisma.caregiverServiceArea.findMany({
-      where: { caregiverId: profile.id },
-      orderBy: { city: 'asc' },
-    });
-  }
-
-  /** Full replace, mirroring AvailabilityService.setRules. An empty list reverts to whole-city coverage. */
-  async setServiceAreas(user: AuthUser, dto: SetServiceAreasDto) {
-    const profile = await this.prisma.caregiverProfile.findUnique({
-      where: { userId: user.sub },
-    });
-    if (!profile) {
-      throw new NotFoundException('Caregiver profile not found');
-    }
-    await this.prisma.$transaction(async (tx) => {
-      await tx.caregiverServiceArea.deleteMany({ where: { caregiverId: profile.id } });
-      if (dto.areas.length > 0) {
-        await tx.caregiverServiceArea.createMany({
-          data: dto.areas.map((a) => ({
-            caregiverId: profile.id,
-            city: a.city,
-            label: a.label ?? null,
-            latitude: a.lat,
-            longitude: a.lng,
-            radiusMeters: a.radiusMeters ?? 5000,
-          })),
-        });
-      }
-    });
-    await this.audit.log({
-      actorId: user.sub,
-      action: 'caregiver.service_areas.set',
-      entityType: 'CaregiverProfile',
-      entityId: profile.id,
-      metadata: { areas: dto.areas.length },
-    });
-    await this.invalidateSearchCache();
-    this.caregiverChanged(user.sub, 'service_areas_changed');
-    return this.listServiceAreas(user);
-  }
-
-  async addServiceArea(user: AuthUser, dto: ServiceAreaDto) {
-    const profile = await this.prisma.caregiverProfile.findUnique({
-      where: { userId: user.sub },
-      select: { id: true },
-    });
-    if (!profile) {
-      throw new NotFoundException('Caregiver profile not found');
-    }
-    const area = await this.prisma.caregiverServiceArea.create({
-      data: {
-        caregiverId: profile.id,
-        city: dto.city,
-        label: dto.label ?? null,
-        latitude: dto.lat,
-        longitude: dto.lng,
-        radiusMeters: dto.radiusMeters ?? 5000,
-      },
-    });
-    await this.audit.log({
-      actorId: user.sub,
-      action: 'caregiver.service_area.added',
-      entityType: 'CaregiverServiceArea',
-      entityId: area.id,
-    });
-    await this.invalidateSearchCache();
-    this.caregiverChanged(user.sub, 'service_areas_changed');
-    return area;
-  }
-
-  async removeServiceArea(user: AuthUser, id: string) {
-    const profile = await this.prisma.caregiverProfile.findUnique({
-      where: { userId: user.sub },
-      select: { id: true },
-    });
-    if (!profile) {
-      throw new NotFoundException('Caregiver profile not found');
-    }
-    const area = await this.prisma.caregiverServiceArea.findFirst({
-      where: { id, caregiverId: profile.id },
-    });
-    if (!area) {
-      throw new NotFoundException('Service area not found');
-    }
-    await this.prisma.caregiverServiceArea.delete({ where: { id } });
-    await this.invalidateSearchCache();
-    this.caregiverChanged(user.sub, 'service_areas_changed');
-    return { ok: true as const };
-  }
-
   async uploadDocument(
     user: AuthUser,
     type: string,
@@ -799,9 +654,8 @@ export class CaregiversService {
 
   /** Public search (FR-C3, FR-C4): only APPROVED caregivers of ACTIVE users. */
   async search(query: SearchQueryDto): Promise<SearchResult> {
-    const hasPoint = query.lat !== undefined && query.lng !== undefined;
     const hasWindow = Boolean(query.date && query.timeWindowStart && query.timeWindowEnd);
-    const cacheKey = `search:caregivers:${query.specialty ?? 'all'}:${query.city ?? 'all'}:${hasPoint ? `${query.lat},${query.lng}` : 'any'}:${hasWindow ? `${query.date}_${query.timeWindowStart}-${query.timeWindowEnd}` : 'anytime'}:${query.page}:${query.limit}`;
+    const cacheKey = `search:caregivers:${query.specialty ?? 'all'}:${query.city ?? 'all'}:${hasWindow ? `${query.date}_${query.timeWindowStart}-${query.timeWindowEnd}` : 'anytime'}:${query.page}:${query.limit}`;
     const ttlSeconds = await this.config.getNumber('search.cacheTtlSeconds');
     if (ttlSeconds > 0) {
       const cached = await this.redis.client.get(cacheKey);
@@ -810,30 +664,11 @@ export class CaregiversService {
       }
     }
 
-    let availabilityFilter: Prisma.CaregiverProfileWhereInput = {};
+    let slotFilter: Prisma.CaregiverProfileWhereInput = {};
     if (hasWindow) {
       const parsedDate = new Date(`${query.date!}T00:00:00.000Z`);
       if (!Number.isNaN(parsedDate.getTime())) {
-        const dayOfWeek = parsedDate.getUTCDay();
-        availabilityFilter = {
-          OR: [
-            { availabilityRules: { none: {} } },
-            {
-              availabilityRules: {
-                some: {
-                  dayOfWeek,
-                  startTime: { lte: query.timeWindowStart! },
-                  endTime: { gte: query.timeWindowEnd! },
-                },
-              },
-            },
-          ],
-          availabilityBlocks: {
-            none: {
-              startDate: { lte: parsedDate },
-              endDate: { gte: parsedDate },
-            },
-          },
+        slotFilter = {
           bookings: {
             none: {
               visits: {
@@ -857,12 +692,14 @@ export class CaregiversService {
       ...(query.city
         ? { serviceArea: { path: ['cities'], array_contains: [query.city] } }
         : {}),
-      ...availabilityFilter,
+      ...slotFilter,
     };
     const baseSelect = {
       id: true,
       specialty: true,
       ratePerVisit: true,
+      minRatePerVisit: true,
+      maxRatePerVisit: true,
       experienceYears: true,
       bio: true,
       ratingAverage: true,
@@ -873,50 +710,37 @@ export class CaregiversService {
       user: { select: { fullName: true } },
     } satisfies Prisma.CaregiverProfileSelect;
 
-    let total: number;
-    let items: Array<Prisma.CaregiverProfileGetPayload<{ select: typeof baseSelect }>>;
-    if (hasPoint) {
-      // Pilot-scale precision filter: there's no PostGIS here, so a true DB-level
-      // radius query isn't available. Instead, fetch every city/specialty-matching
-      // candidate (bounded at pilot-city scale), filter by sub-city coverage in
-      // memory, then paginate the filtered set so the page is accurate.
-      const candidates = await this.prisma.caregiverProfile.findMany({
+    const [total, items] = await this.prisma.$transaction([
+      this.prisma.caregiverProfile.count({ where }),
+      this.prisma.caregiverProfile.findMany({
         where,
         orderBy: { ratingAverage: 'desc' },
-        select: {
-          ...baseSelect,
-          serviceAreas: { select: { city: true, latitude: true, longitude: true, radiusMeters: true } },
-        },
-      });
-      const covering = candidates.filter((c) => {
-        const zones = query.city ? c.serviceAreas.filter((z) => z.city === query.city) : c.serviceAreas;
-        // No zones for the relevant city/at all means whole-area coverage (backward compatible).
-        if (zones.length === 0) return true;
-        return zones.some(
-          (z) => distanceMeters(query.lat!, query.lng!, Number(z.latitude), Number(z.longitude)) <= z.radiusMeters,
-        );
-      });
-      total = covering.length;
-      items = covering
-        .slice((query.page - 1) * query.limit, (query.page - 1) * query.limit + query.limit)
-        .map(({ serviceAreas: _serviceAreas, ...rest }) => rest);
-    } else {
-      [total, items] = await this.prisma.$transaction([
-        this.prisma.caregiverProfile.count({ where }),
-        this.prisma.caregiverProfile.findMany({
-          where,
-          orderBy: { ratingAverage: 'desc' },
-          skip: (query.page - 1) * query.limit,
-          take: query.limit,
-          select: baseSelect,
-        }),
-      ]);
-    }
+        skip: (query.page - 1) * query.limit,
+        take: query.limit,
+        select: baseSelect,
+      }),
+    ]);
+
+    const itemIds = items.map((i) => i.id);
+    const activeRows =
+      itemIds.length > 0 && typeof (this.prisma.visit as { findMany?: unknown } | undefined)?.findMany === 'function'
+        ? await this.prisma.visit.findMany({
+            where: { status: { in: ON_VISIT_STATUSES }, booking: { caregiverId: { in: itemIds } } },
+            select: { booking: { select: { caregiverId: true } } },
+          })
+        : undefined;
+    const onActiveVisitIds = new Set(
+      (activeRows ?? [])
+        .map((v) => (v as { booking?: { caregiverId?: string } }).booking?.caregiverId)
+        .filter((cid): cid is string => Boolean(cid)),
+    );
+
     const withPhotos = await Promise.all(
       items.map(async ({ photoKey, ...rest }) => {
         const completedVisits = await this.completedVisitsCount(rest.id);
         return {
           ...rest,
+          onActiveVisit: onActiveVisitIds.has(rest.id),
           photoUrl: await this.photoUrlFor(photoKey),
           badge: resolveCaregiverBadge(rest.badgeOverride, {
             experienceYears: rest.experienceYears,
@@ -953,37 +777,62 @@ export class CaregiversService {
         bio: true,
         photoKey: true,
         ratePerVisit: true,
+        minRatePerVisit: true,
+        maxRatePerVisit: true,
         serviceArea: true,
         ratingAverage: true,
         ratingCount: true,
         badgeOverride: true,
+        acceptingImmediate: true,
+        locationUpdatedAt: true,
+        verificationStatus: true,
         createdAt: true,
         user: { select: { fullName: true } },
-        availabilityRules: {
-          orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }],
-          select: { dayOfWeek: true, startTime: true, endTime: true },
-        },
-        // Upcoming blackout dates, so the booking screen can warn before the
-        // customer picks a date the caregiver already marked unavailable.
-        availabilityBlocks: {
-          where: { endDate: { gte: todayInPakistan() } },
-          orderBy: { startDate: 'asc' },
-          select: { startDate: true, endDate: true, reason: true },
-        },
-        // Sub-city coverage; no rows for a city means the caregiver covers it in full.
-        serviceAreas: {
-          orderBy: { city: 'asc' },
-          select: { city: true, label: true, latitude: true, longitude: true, radiusMeters: true },
-        },
       },
     });
     if (!profile) {
       throw new NotFoundException('Caregiver not found');
     }
-    const { photoKey, ...rest } = profile;
-    const completedVisits = await this.completedVisitsCount(profile.id);
+    const {
+      photoKey,
+      acceptingImmediate,
+      locationUpdatedAt,
+      verificationStatus,
+      ...rest
+    } = profile;
+    const today = todayInPakistan();
+    const [completedVisits, availableNow, openVisits] = await Promise.all([
+      this.completedVisitsCount(profile.id),
+      this.isAvailableNow({
+        id: profile.id,
+        acceptingImmediate: Boolean(acceptingImmediate),
+        locationUpdatedAt: locationUpdatedAt ?? null,
+        verificationStatus: verificationStatus ?? VerificationStatus.APPROVED,
+      }),
+      typeof (this.prisma.visit as { findMany?: unknown } | undefined)?.findMany === 'function'
+        ? this.prisma.visit.findMany({
+            where: {
+              booking: { caregiverId: profile.id },
+              status: { in: [VisitStatus.CONFIRMED, ...ON_VISIT_STATUSES] },
+              scheduledDate: { gte: today },
+            },
+            orderBy: [{ scheduledDate: 'asc' }, { timeWindowStart: 'asc' }],
+            select: { status: true, scheduledDate: true, timeWindowStart: true, timeWindowEnd: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const committedRows = Array.isArray(openVisits) ? openVisits : [];
+    const onActiveVisit = committedRows.some((v) => ON_VISIT_STATUSES.includes(v.status));
+    const busySlots = committedRows.map((v) => ({
+      date: v.scheduledDate instanceof Date ? v.scheduledDate.toISOString().slice(0, 10) : String(v.scheduledDate).slice(0, 10),
+      timeWindowStart: v.timeWindowStart,
+      timeWindowEnd: v.timeWindowEnd,
+    }));
     return {
       ...rest,
+      availableNow,
+      onActiveVisit,
+      busySlots,
       photoUrl: await this.photoUrlFor(photoKey),
       badge: resolveCaregiverBadge(profile.badgeOverride, {
         experienceYears: profile.experienceYears,
@@ -1073,9 +922,9 @@ export class CaregiversService {
 
   /**
    * "Available now" = opted in (acceptingImmediate) AND a live fix no older
-   * than caregiver.availableNowMaxFixAgeMinutes AND not mid-visit AND not on a
-   * blacked-out date. The location heartbeat (PATCH /caregiver/location) is
-   * what keeps it alive; when the app stops sending fixes it lapses on its own.
+   * than caregiver.availableNowMaxFixAgeMinutes AND not mid-visit. The location
+   * heartbeat (PATCH /caregiver/location) is what keeps it alive; when the app
+   * stops sending fixes it lapses on its own.
    */
   async isAvailableNow(
     profile: { id: string; acceptingImmediate: boolean; locationUpdatedAt: Date | null; verificationStatus: VerificationStatus },
@@ -1088,14 +937,19 @@ export class CaregiversService {
     if (!profile.locationUpdatedAt || now.getTime() - profile.locationUpdatedAt.getTime() > maxAgeMinutes * 60_000) {
       return false;
     }
-    const today = todayInPakistan(now);
-    const [onVisit, blocked] = await Promise.all([
-      this.prisma.visit.count({ where: { status: { in: ON_VISIT_STATUSES }, booking: { caregiverId: profile.id } } }),
-      this.prisma.availabilityBlock.count({
-        where: { caregiverId: profile.id, startDate: { lte: today }, endDate: { gte: today } },
-      }),
-    ]);
-    return onVisit === 0 && blocked === 0;
+    const lockBeforeConfirmedMinutes = await this.config.getNumber(
+      'booking.immediateLockBeforeConfirmedMinutes',
+    );
+    const imminentWhere = imminentConfirmedVisitWhere(now, lockBeforeConfirmedMinutes);
+    const onVisit = await this.prisma.visit.count({
+      where: {
+        booking: { caregiverId: profile.id },
+        ...(imminentWhere
+          ? { OR: [{ status: { in: ON_VISIT_STATUSES } }, imminentWhere] }
+          : { status: { in: ON_VISIT_STATUSES } }),
+      },
+    });
+    return onVisit === 0;
   }
 
   /** The caregiver's "available now" toggle for immediate / emergency requests. */
@@ -1144,12 +998,13 @@ export class CaregiversService {
     const lat = query.lat;
     const lng = query.lng;
     const now = new Date();
-    const [maxDistanceMeters, maxAgeMinutes, speedKmh] = await Promise.all([
+    const [maxDistanceMeters, maxAgeMinutes, speedKmh, lockBeforeConfirmedMinutes] = await Promise.all([
       this.config.getNumber('booking.immediateMaxDistanceMeters'),
       this.config.getNumber('caregiver.availableNowMaxFixAgeMinutes'),
       this.config.getNumber('booking.immediateAvgSpeedKmh'),
+      this.config.getNumber('booking.immediateLockBeforeConfirmedMinutes'),
     ]);
-    const today = todayInPakistan(now);
+    const imminentWhere = imminentConfirmedVisitWhere(now, lockBeforeConfirmedMinutes);
     // Cheap bounding box first so the DB narrows the candidates; the exact
     // great-circle distance is applied in memory below.
     const latDelta = maxDistanceMeters / 111_320;
@@ -1164,13 +1019,22 @@ export class CaregiversService {
         currentLng: { gte: lng - lngDelta, lte: lng + lngDelta },
         ...(query.specialty ? { specialty: query.specialty } : {}),
         ...(query.city ? { serviceArea: { path: ['cities'], array_contains: [query.city] } } : {}),
-        bookings: { none: { visits: { some: { status: { in: ON_VISIT_STATUSES } } } } },
-        availabilityBlocks: { none: { startDate: { lte: today }, endDate: { gte: today } } },
+        bookings: {
+          none: {
+            visits: {
+              some: imminentWhere
+                ? { OR: [{ status: { in: ON_VISIT_STATUSES } }, imminentWhere] }
+                : { status: { in: ON_VISIT_STATUSES } },
+            },
+          },
+        },
       },
       select: {
         id: true,
         specialty: true,
         ratePerVisit: true,
+        minRatePerVisit: true,
+        maxRatePerVisit: true,
         experienceYears: true,
         bio: true,
         ratingAverage: true,
@@ -1182,7 +1046,6 @@ export class CaregiversService {
         currentLng: true,
         locationUpdatedAt: true,
         user: { select: { fullName: true } },
-        serviceAreas: { select: { latitude: true, longitude: true, radiusMeters: true } },
       },
     });
     const metersPerMinute = (Math.max(speedKmh, 1) * 1000) / 60;
@@ -1191,18 +1054,11 @@ export class CaregiversService {
         const meters = Math.round(distanceMeters(lat, lng, Number(currentLat), Number(currentLng)));
         return { ...rest, distanceMeters: meters, etaMinutes: Math.max(1, Math.ceil(meters / metersPerMinute)) };
       })
-      // Within range AND the point falls in one of the caregiver's sub-city zones (no zones =
-      // whole service city) — mirrors the booking's coverage check so a listed caregiver is bookable.
-      .filter(
-        (c) =>
-          c.distanceMeters <= maxDistanceMeters &&
-          (!c.serviceAreas?.length ||
-            c.serviceAreas.some((z) => distanceMeters(lat, lng, Number(z.latitude), Number(z.longitude)) <= z.radiusMeters)),
-      )
+      .filter((c) => c.distanceMeters <= maxDistanceMeters)
       .sort((a, b) => a.distanceMeters - b.distanceMeters);
     const page = nearby.slice((query.page - 1) * query.limit, query.page * query.limit);
     const items = await Promise.all(
-      page.map(async ({ photoKey, serviceAreas: _serviceAreas, ...rest }) => ({
+      page.map(async ({ photoKey, ...rest }) => ({
         ...rest,
         availableNow: true,
         photoUrl: await this.photoUrlFor(photoKey),
@@ -1341,45 +1197,10 @@ export class CaregiverController {
   @ApiOperation({
     summary: 'Toggle "available now" for immediate requests',
     description:
-      'Opts in/out of immediate (ASAP / emergency) requests. While on, the caregiver shows in the nearby-now search only as long as the app keeps sending live fixes (PATCH /caregiver/location) no older than caregiver.availableNowMaxFixAgeMinutes, they are not mid-visit, and today is not blacked out. Returns { acceptingImmediate, availableNow, locationUpdatedAt }.',
+      'Opts in/out of immediate (ASAP / emergency) requests. While on, the caregiver shows in the nearby-now search only as long as the app keeps sending live fixes (PATCH /caregiver/location) no older than caregiver.availableNowMaxFixAgeMinutes and they are not mid-visit. Returns { acceptingImmediate, availableNow, locationUpdatedAt }.',
   })
   setAvailableNow(@CurrentUser() user: AuthUser, @Body() dto: SetAvailableNowDto) {
     return this.caregivers.setAvailableNow(user, dto);
-  }
-
-  @Get('service-areas')
-  @ApiOperation({
-    summary: 'List my sub-city coverage zones',
-    description: 'Named radius-around-a-point zones within a city. No zones for a city means whole-city coverage.',
-  })
-  listServiceAreas(@CurrentUser() user: AuthUser) {
-    return this.caregivers.listServiceAreas(user);
-  }
-
-  @Put('service-areas')
-  @ApiOperation({
-    summary: 'Set my sub-city coverage zones',
-    description: 'Full replace of coverage zones. An empty list reverts to whole-city coverage.',
-  })
-  setServiceAreas(@CurrentUser() user: AuthUser, @Body() dto: SetServiceAreasDto) {
-    return this.caregivers.setServiceAreas(user, dto);
-  }
-
-  @Post('service-areas')
-  @ApiOperation({
-    summary: 'Add a sub-city coverage zone',
-    description: 'Adds one zone without replacing the existing ones.',
-  })
-  addServiceArea(@CurrentUser() user: AuthUser, @Body() dto: ServiceAreaDto) {
-    return this.caregivers.addServiceArea(user, dto);
-  }
-
-  @Delete('service-areas/:id')
-  @ApiOperation({
-    summary: 'Remove a sub-city coverage zone',
-  })
-  removeServiceArea(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.caregivers.removeServiceArea(user, id);
   }
 
   @Get('profile')

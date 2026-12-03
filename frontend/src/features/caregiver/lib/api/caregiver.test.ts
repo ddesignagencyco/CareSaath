@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { apiPath, json, mockFetch, setSessionCookies } from "@/test/utils";
 import {
   authApi,
-  availabilityApi,
   bookingsApi,
   disputesApi,
   meApi,
@@ -60,16 +59,7 @@ const rows: Row[] = [
   ["profileApi.update", () => profileApi.update({ ratePerVisit: 3000_00, serviceCities: ["Lahore", "Karachi"] }), "PATCH", "/caregiver/profile", { ratePerVisit: 300000, serviceCities: ["Lahore", "Karachi"] }],
   ["profileApi.documentUrl", () => profileApi.documentUrl("d1"), "GET", "/caregiver/documents/d1/url", undefined],
   ["profileApi.photoUrl", () => profileApi.photoUrl(), "GET", "/caregiver/photo/url", undefined],
-  ["availabilityApi.get", () => availabilityApi.get(), "GET", "/caregiver/availability", undefined],
-  [
-    "availabilityApi.put",
-    () => availabilityApi.put([{ dayOfWeek: 0, startTime: "09:00", endTime: "13:00" }, { dayOfWeek: 6, startTime: "14:30", endTime: "18:00" }]),
-    "PUT",
-    "/caregiver/availability",
-    { rules: [{ dayOfWeek: 0, startTime: "09:00", endTime: "13:00" }, { dayOfWeek: 6, startTime: "14:30", endTime: "18:00" }] },
-  ],
-  ["availabilityApi.addBlock", () => availabilityApi.addBlock({ startDate: "2026-11-01", endDate: "2026-11-03", reason: "Wedding" }), "POST", "/caregiver/availability/blocks", { startDate: "2026-11-01", endDate: "2026-11-03", reason: "Wedding" }],
-  ["availabilityApi.deleteBlock", () => availabilityApi.deleteBlock("blk-1"), "DELETE", "/caregiver/availability/blocks/blk-1", undefined],
+  ["profileApi.setAvailableNow", () => profileApi.setAvailableNow(true), "PUT", "/caregiver/available-now", { available: true }],
   ["bookingsApi.list", () => bookingsApi.list({ status: "REQUESTED", page: 2, limit: 50 }), "GET", "/caregiver/bookings", undefined, { status: "REQUESTED", page: "2", limit: "50" }],
   ["bookingsApi.accept", () => bookingsApi.accept("bk1"), "POST", "/caregiver/bookings/bk1/accept", {}],
   ["bookingsApi.decline (reason)", () => bookingsApi.decline("bk1", "Too far"), "POST", "/caregiver/bookings/bk1/decline", { reason: "Too far" }],

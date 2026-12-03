@@ -608,4 +608,31 @@ describe('VisitsService transitions', () => {
 
     expect(prisma.booking.updateMany).not.toHaveBeenCalled();
   });
+
+  it('blocks starting EN_ROUTE on a second visit while another visit is active or CHECKED_OUT', async () => {
+    prisma.visit.count.mockResolvedValue(1);
+    await expect(service.enRoute(caregiver, 'v-2')).rejects.toThrow(/pending checkout/);
+    expect(prisma.visit.update).not.toHaveBeenCalled();
+  });
+
+  it('re-checks active visits inside the enRoute transaction lock to block double-start races', async () => {
+    prisma.visit.count.mockResolvedValue(0);
+    prisma.visit.findFirst.mockResolvedValue(visitFixture({ id: 'v-2', bookingId: 'b-2', status: 'CONFIRMED' }));
+    prisma.visit.findUnique.mockResolvedValue({
+      ...visitFixture({ id: 'v-2', bookingId: 'b-2', status: 'CONFIRMED' }),
+      booking: {
+        ...visitFixture().booking,
+        caregiver: { id: 'cg-1', userId: 'u-cg', user: { fullName: 'Dr. Test' } },
+      },
+    });
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
+      cb({
+        $executeRaw: vi.fn().mockResolvedValue(0),
+        visit: { count: vi.fn().mockResolvedValue(1), update: vi.fn() },
+        visitStatusHistory: { create: vi.fn() },
+      }),
+    );
+
+    await expect(service.enRoute(caregiver, 'v-2')).rejects.toThrow(/active visit or pending checkout/);
+  });
 });

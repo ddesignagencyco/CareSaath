@@ -3,7 +3,7 @@
  * bookings, payments), derived from the backend service code.
  * Dates are ISO strings; Decimals are strings; money is integer paisa.
  */
-import type { AvailabilityRule, Booking, CaregiverVisitDetail, PaymentMethod, PaymentStatus, PatientRelation, Visit } from "./caregiver-types";
+import type { Booking, CaregiverVisitDetail, PaymentMethod, PaymentStatus, PatientRelation, Visit } from "./caregiver-types";
 import type { CaregiverBadge, LicenseBody, PayoutStatus, Specialty } from "./types";
 
 /* ---- Public caregiver directory (GET /caregivers, @Public) -------------- */
@@ -13,6 +13,8 @@ export interface CaregiverSearchItem {
   id: string;
   specialty: Specialty;
   ratePerVisit: number;
+  minRatePerVisit?: number | null;
+  maxRatePerVisit?: number | null;
   experienceYears: number | null;
   bio: string | null;
   ratingAverage: string;
@@ -23,6 +25,8 @@ export interface CaregiverSearchItem {
   photoUrl: string | null;
   /** Ranking tier, computed by the backend on every read. */
   badge?: CaregiverBadge;
+  /** True while the caregiver has an active/pending-checkout visit right now. */
+  onActiveVisit?: boolean;
 }
 
 /** GET /caregivers/:id */
@@ -35,17 +39,20 @@ export interface NearbyCaregiver extends CaregiverSearchItem {
   availableNow: boolean;
 }
 
+export interface BusySlot {
+  date: string;
+  timeWindowStart: string;
+  timeWindowEnd: string;
+}
+
 export interface PublicCaregiver extends CaregiverSearchItem {
-  licenseNumber: string;
+  licenseNumber?: string;
   licenseBody: LicenseBody;
   createdAt: string;
   /** True when the caregiver is opted in for immediate visits with a fresh live fix right now. */
   availableNow?: boolean;
-  availabilityRules: Pick<AvailabilityRule, "dayOfWeek" | "startTime" | "endTime">[];
-  /** Upcoming blackout ranges (YYYY-MM-DD) from the public profile; checked before submit. */
-  availabilityBlocks?: { startDate: string; endDate: string; reason?: string | null }[];
-  /** Sub-city coverage zones; an empty list means the caregiver covers their service cities in full. */
-  serviceAreas?: { city: string; label: string | null; latitude: string; longitude: string; radiusMeters: number }[];
+  /** Today/future confirmed or live visit windows for conflict pre-checks on the booking screen. */
+  busySlots?: BusySlot[];
 }
 
 /* ---- Patients & addresses ------------------------------------------------ */
@@ -89,6 +96,33 @@ export interface CreateBookingInput {
    */
   weekdays?: number[];
   promoCode?: string;
+  replaceExistingBookingId?: string;
+  /** Customer-offered fee per visit (paisa), constrained by the caregiver bracket. */
+  offeredRate?: number;
+}
+
+export interface BlockingBookingSummary {
+  id: string;
+  status: "REQUESTED" | "CONFIRMED";
+  type: "SINGLE" | "RECURRING";
+  serviceType: Specialty;
+  caregiverName: string | null;
+  patientName: string;
+  startDate: string;
+  endDate: string;
+  timeWindowStart: string;
+  timeWindowEnd: string;
+  isImmediate: boolean;
+  hasLiveVisit: boolean;
+}
+
+export interface CustomerBookingGuard {
+  hasUnpaidPayment: boolean;
+  unpaidVisitId: string | null;
+  blockedByLiveVisit: boolean;
+  liveVisitId: string | null;
+  liveBookingId: string | null;
+  blockingBooking: BlockingBookingSummary | null;
 }
 
 /** GET /customer/bookings item: booking + visits only. */

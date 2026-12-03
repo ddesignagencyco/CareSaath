@@ -6,7 +6,7 @@ import { bearer, createTestApp, signAccessToken, uniquePhone, VALID_PNG } from '
 import type { PrismaService } from '../src/common/prisma/prisma.service.js';
 import type { JwtService } from '@nestjs/jwt';
 
-describe('Caregiver availability & profile (e2e)', () => {
+describe('Caregiver profile & self-service (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   let jwt: JwtService;
@@ -41,53 +41,10 @@ describe('Caregiver availability & profile (e2e)', () => {
   });
 
   afterAll(async () => {
-    await prisma.availabilityRule.deleteMany({ where: { caregiverId: profileId } });
-    await prisma.availabilityBlock.deleteMany({ where: { caregiverId: profileId } });
     await prisma.caregiverStrike.deleteMany({ where: { caregiverId: profileId } });
     await prisma.caregiverProfile.deleteMany({ where: { id: profileId } });
     await prisma.user.deleteMany({ where: { id: userId } });
     await close();
-  });
-
-  it('replaces the weekly availability set (FR-CG4)', async () => {
-    const res = await request(app.getHttpServer())
-      .put('/api/v1/caregiver/availability')
-      .set(bearer(token))
-      .send({
-        rules: [
-          { dayOfWeek: 1, startTime: '09:00', endTime: '17:00' },
-          { dayOfWeek: 3, startTime: '10:00', endTime: '13:00' },
-        ],
-      });
-    expect(res.status).toBe(200);
-    expect(res.body.rules).toHaveLength(2);
-  });
-
-  it('rejects an invalid availability window', async () => {
-    const res = await request(app.getHttpServer())
-      .put('/api/v1/caregiver/availability')
-      .set(bearer(token))
-      .send({ rules: [{ dayOfWeek: 2, startTime: '18:00', endTime: '08:00' }] });
-    expect(res.status).toBe(400);
-  });
-
-  it('adds and removes an availability block', async () => {
-    const add = await request(app.getHttpServer())
-      .post('/api/v1/caregiver/availability/blocks')
-      .set(bearer(token))
-      .send({ startDate: '2026-12-01', endDate: '2026-12-05', reason: 'leave' });
-    expect(add.status).toBe(201);
-
-    const get = await request(app.getHttpServer())
-      .get('/api/v1/caregiver/availability')
-      .set(bearer(token));
-    expect(get.status).toBe(200);
-    expect(get.body.blocks.length).toBeGreaterThanOrEqual(1);
-
-    const del = await request(app.getHttpServer())
-      .delete(`/api/v1/caregiver/availability/blocks/${add.body.id}`)
-      .set(bearer(token));
-    expect(del.body).toEqual({ ok: true });
   });
 
   it('updates the caregiver profile', async () => {

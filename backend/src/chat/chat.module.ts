@@ -218,13 +218,16 @@ export class ChatService {
     return booking;
   }
 
-  /** The thread opens once the booking is CONFIRMED and STAYS writable after it COMPLETES, so the
-   *  pair can keep chatting (follow-ups) after the visit. Only not-yet-confirmed / cancelled /
-   *  declined bookings are read-only. */
+  /** Messaging is open ONLY while a booking is CONFIRMED (before completion/cancellation).
+   *  REQUESTED bookings cannot open or write; COMPLETED threads remain readable only. */
   private assertBookingWritable(booking: { status: BookingStatus }): void {
-    if (booking.status !== BookingStatus.CONFIRMED && booking.status !== BookingStatus.COMPLETED) {
-      throw new BadRequestException(
-        `This chat is read-only while the booking is ${booking.status}`,
+    if (booking.status !== BookingStatus.CONFIRMED) {
+      throw new ForbiddenException(
+        booking.status === BookingStatus.COMPLETED
+          ? 'This visit is completed — messaging is closed'
+          : booking.status === BookingStatus.REQUESTED
+            ? 'Messaging unlocks once the booking is confirmed'
+            : `This chat is read-only while the booking is ${booking.status}`,
       );
     }
   }
@@ -562,10 +565,9 @@ export class ChatService {
   }
 
   /**
-   * One thread per person: every open chat booking with the same counterpart
-   * collapses into one conversation. `activeBookingId` is where new messages go —
-   * the newest CONFIRMED booking, else the newest COMPLETED one, so the pair can
-   * keep chatting after the visit (only an empty relationship is read-only).
+   * One thread per person: every open/completed chat booking with the same counterpart
+   * collapses into one conversation. `activeBookingId` is populated ONLY when there is a
+   * currently CONFIRMED booking (null = all bookings completed / read-only).
    */
   async listConversations(user: AuthUser) {
     const bookings = await this.chatBookingsByCounterpart(user);
@@ -595,9 +597,7 @@ export class ChatService {
           caregiverId: group[0]!.caregiver.id,
           bookingIds,
           activeBookingId:
-            group.find((b) => b.status === BookingStatus.CONFIRMED)?.id ??
-            group.find((b) => b.status === BookingStatus.COMPLETED)?.id ??
-            null,
+            group.find((b) => b.status === BookingStatus.CONFIRMED)?.id ?? null,
           lastMessage: lastMessage ? await this.present(lastMessage) : null,
           unreadCount,
           lastActivityAt: lastMessage?.createdAt ?? group[0]!.createdAt,

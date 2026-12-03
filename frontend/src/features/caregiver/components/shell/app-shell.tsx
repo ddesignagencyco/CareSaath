@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { CalendarClock, LogOut, PanelLeftClose, PanelLeftOpen, UserRound } from "lucide-react";
+import { LogOut, PanelLeftClose, PanelLeftOpen, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { usePathname, useRouter } from "next/navigation";
@@ -233,7 +233,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             role={t("shell.role")}
             items={[
               { href: "/caregiver/profile", label: t("nav.profile"), icon: UserRound },
-              { href: "/caregiver/availability", label: t("nav.availability"), icon: CalendarClock },
             ]}
             onSignOut={signOut}
             renderAvatar={(size) => <PhotoAvatar name={name} photoKey={profile.data?.photoKey} size={size} />}

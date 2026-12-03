@@ -344,12 +344,10 @@ model CaregiverProfile {
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
-  user                User                   @relation(fields: [userId], references: [id])
-  commissionRate      CommissionRate         @relation(fields: [commissionRateId], references: [id])
+  user                User                 @relation(fields: [userId], references: [id])
+  commissionRate      CommissionRate       @relation(fields: [commissionRateId], references: [id])
   documents           CaregiverDocument[]
   credentialReviews   CredentialReview[]
-  availabilityRules   AvailabilityRule[]
-  availabilityBlocks  AvailabilityBlock[]
   payoutAccounts      PayoutAccount[]
   payoutRequests      PayoutRequest[]
   bookings            Booking[]
@@ -357,33 +355,12 @@ model CaregiverProfile {
   visitNotes          VisitNote[]
   strikes             CaregiverStrike[]
   medicalOrdersIssued MedicalOrder[]
-  serviceAreas        CaregiverServiceArea[]
 
   @@index([verificationStatus, specialty])
   @@index([acceptingImmediate, locationUpdatedAt])
   // GIN index for the city filter: the search matches `serviceArea @> {"cities":[...]}`
   // (jsonb_path_ops) and needs an index for it to scale past a single pilot city.
   @@index([serviceArea(ops: JsonbPathOps)], type: Gin)
-}
-
-/// Sub-city coverage: a named zone as a radius around a point, within one of the
-/// caregiver's cities. A caregiver with no zones for a city is read as covering
-/// the whole city (backward compatible with the city-only `serviceArea` field).
-model CaregiverServiceArea {
-  id           String   @id @default(uuid())
-  caregiverId  String
-  city         String
-  /// e.g. "DHA Phase 5", "Gulberg" — display label, not matched on.
-  label        String?
-  latitude     Decimal  @db.Decimal(9, 6)
-  longitude    Decimal  @db.Decimal(9, 6)
-  radiusMeters Int      @default(5000)
-  createdAt    DateTime @default(now())
-
-  caregiver CaregiverProfile @relation(fields: [caregiverId], references: [id])
-
-  @@index([caregiverId])
-  @@index([city])
 }
 
 model CaregiverDocument {
@@ -413,32 +390,6 @@ model CredentialReview {
   reviewer  User             @relation("CredentialReviewer", fields: [reviewerId], references: [id])
 
   @@index([caregiverId])
-}
-
-model AvailabilityRule {
-  id          String @id @default(uuid())
-  caregiverId String
-  dayOfWeek   Int // 0–6
-  startTime   String // HH:mm
-  endTime     String // HH:mm
-
-  caregiver CaregiverProfile @relation(fields: [caregiverId], references: [id])
-
-  @@unique([caregiverId, dayOfWeek, startTime])
-  @@index([caregiverId])
-}
-
-model AvailabilityBlock {
-  id          String   @id @default(uuid())
-  caregiverId String
-  startDate   DateTime @db.Date
-  endDate     DateTime @db.Date
-  reason      String?
-  createdAt   DateTime @default(now())
-
-  caregiver CaregiverProfile @relation(fields: [caregiverId], references: [id])
-
-  @@index([caregiverId, startDate])
 }
 
 // ---------------------------------------------------------------------------

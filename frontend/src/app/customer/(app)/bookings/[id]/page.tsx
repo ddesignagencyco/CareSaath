@@ -168,7 +168,12 @@ export default function BookingDetailPage() {
   const perVisit = b ? b.rateSnapshot - b.discountAmount : 0;
   const currentStatus = v?.status ?? activeVisitSummary?.status;
   const canSos = Boolean(activeVisitId && currentStatus && SOS_ELIGIBLE_STATUSES.includes(currentStatus));
-  const canMessage = Boolean(c && currentStatus && !["REQUESTED", "DECLINED", "CANCELLED"].includes(currentStatus));
+  const canMessage = Boolean(
+    c &&
+      b?.status === "CONFIRMED" &&
+      currentStatus &&
+      !["REQUESTED", "COMPLETED", "DECLINED", "CANCELLED"].includes(currentStatus),
+  );
   const canReschedule = Boolean(
     activeVisitSummary &&
       (activeVisitSummary.status === "REQUESTED" || activeVisitSummary.status === "CONFIRMED") &&

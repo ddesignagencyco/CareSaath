@@ -25,6 +25,7 @@ import type {
   CaregiverSearchItem,
   NearbyCaregiver,
   CreateBookingInput,
+  CustomerBookingGuard,
   CustomerBookingListItem,
   CustomerPayment,
   CustomerPaymentWithVisit,
@@ -121,12 +122,14 @@ export const caregiversApi = {
 };
 
 export const promosApi = {
-  /** GET /promos/quote?code=&caregiverId= — preview a promo discount before booking. */
-  quote: (code: string, caregiverId: string) =>
-    http.get<PromoQuote>("/promos/quote", { code, caregiverId }),
+  /** GET /promos/quote?code=&caregiverId=&offeredRate= — preview a promo discount before booking. */
+  quote: (code: string, caregiverId: string, offeredRate?: number) =>
+    http.get<PromoQuote>("/promos/quote", { code, caregiverId, ...(offeredRate ? { offeredRate } : {}) }),
 };
 
 export const bookingsApi = {
+  /** GET /customer/bookings/active-guard */
+  activeGuard: () => http.get<CustomerBookingGuard>("/customer/bookings/active-guard"),
   /** POST /customer/bookings */
   create: (dto: CreateBookingInput) => (http.post<BookingDetail>("/customer/bookings", dto)),
   /** GET /customer/bookings?status=&group=&q=&page=&limit= (group tab: active|waiting|past|all; q: caregiver/patient name) */

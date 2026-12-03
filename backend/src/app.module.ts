@@ -18,7 +18,6 @@ import { UsersModule } from './users/users.module.js';
 import { PatientsModule } from './patients/patients.module.js';
 import { AddressesModule } from './addresses/addresses.module.js';
 import { CaregiversModule } from './caregivers/caregivers.module.js';
-import { AvailabilityModule } from './availability/availability.module.js';
 import { VerificationModule } from './verification/verification.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { BookingsModule } from './bookings/bookings.module.js';
@@ -75,7 +74,6 @@ const THROTTLE_LIMIT = Number(process.env['THROTTLE_LIMIT'] ?? 600);
     PatientsModule,
     AddressesModule,
     CaregiversModule,
-    AvailabilityModule,
     VerificationModule,
     NotificationsModule,
     BookingsModule,

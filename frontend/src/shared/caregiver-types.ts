@@ -141,34 +141,6 @@ export interface UpdateCaregiverProfileInput {
   pncExpiryDate?: string;
 }
 
-/* ---- Availability -------------------------------------------------------- */
-
-export interface AvailabilityRule {
-  id: string;
-  caregiverId: string;
-  /** 0 = Sunday … 6 = Saturday. */
-  dayOfWeek: number;
-  startTime: string;
-  endTime: string;
-}
-
-export interface AvailabilityBlock {
-  id: string;
-  caregiverId: string;
-  startDate: string;
-  endDate: string;
-  reason: string | null;
-  createdAt: string;
-}
-
-export interface Availability {
-  rules: AvailabilityRule[];
-  /** Only blocks that haven't ended. */
-  blocks: AvailabilityBlock[];
-}
-
-export type AvailabilityRuleInput = Pick<AvailabilityRule, "dayOfWeek" | "startTime" | "endTime">;
-
 /* ---- Bookings & visits --------------------------------------------------- */
 
 export interface Address {
@@ -499,26 +471,6 @@ export interface DisputeRow {
 export interface NotificationPref {
   channel: NotificationChannel;
   enabled: boolean;
-}
-
-/** A caregiver sub-city coverage zone — GET /caregiver/service-areas item + the public `serviceAreas` on GET /caregivers/:id. */
-export interface CaregiverServiceArea {
-  id: string;
-  city: string;
-  label: string | null;
-  /** Decimal strings. */
-  latitude: string;
-  longitude: string;
-  radiusMeters: number;
-}
-
-/** One zone for PUT /caregiver/service-areas (full replace; empty list = whole-city coverage). */
-export interface ServiceAreaInput {
-  city: string;
-  label?: string;
-  lat: number;
-  lng: number;
-  radiusMeters?: number;
 }
 
 export interface AppNotification {

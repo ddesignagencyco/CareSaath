@@ -139,7 +139,19 @@ export function useChatBackend(scope: ChatScope, transport: ChatTransport) {
             return m;
           }),
         );
-        return { id: th.id, name: th.name, role: th.role, online: th.online, visitId: th.visitId, peerUserId: th.peerUserId, photoUrl: th.photoUrl, bookingIds: th.bookingIds, messages };
+        return {
+          id: th.id,
+          name: th.name,
+          role: th.role,
+          online: th.online,
+          visitId: th.visitId,
+          peerUserId: th.peerUserId,
+          photoUrl: th.photoUrl,
+          bookingIds: th.bookingIds,
+          canMessage: th.activeBookingId != null,
+          canCall: Boolean(th.activeBookingId && th.visitId),
+          messages,
+        };
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- dataSig stands in for the per-thread query data
     [threads, dataSig, extra, patches, myUserId],

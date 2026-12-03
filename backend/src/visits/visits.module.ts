@@ -62,6 +62,7 @@ import { SmsService } from '../auth/sms.service.js';
 import { PlatformConfigModule, ConfigService } from '../config/platform-config.module.js';
 import { CaregiversModule, CaregiversService } from '../caregivers/caregivers.module.js';
 import { distanceMeters } from '../common/geo.js';
+import { scheduledVisitInstant } from '../common/pakistan-time.js';
 
 /** FR-CG7 check-in OTP verification limits. */
 const CHECKIN_OTP_MAX_ATTEMPTS = 5;
@@ -129,13 +130,17 @@ const OPEN_VISIT_STATUSES: VisitStatus[] = [
   VisitStatus.CHECKED_OUT,
 ];
 
+/** Active or pending-completion visits: caregiver cannot start another visit while one is open here. */
+const BLOCKING_ACTIVE_VISIT_STATUSES: VisitStatus[] = [
+  VisitStatus.EN_ROUTE,
+  VisitStatus.CHECKED_IN,
+  VisitStatus.IN_PROGRESS,
+  VisitStatus.CHECKED_OUT,
+];
+
 /** Combine a visit's scheduled date with its time-window start (Pakistan time, UTC+5) into one UTC instant. */
 export function scheduledStartAt(visit: { scheduledDate: Date; timeWindowStart: string }): Date {
-  const [hours, minutes] = visit.timeWindowStart.split(':').map(Number);
-  const ymd = visit.scheduledDate.toISOString().slice(0, 10);
-  const start = new Date(`${ymd}T00:00:00.000Z`);
-  start.setUTCHours(hours - 5, minutes, 0, 0);
-  return start;
+  return scheduledVisitInstant(visit.scheduledDate, visit.timeWindowStart);
 }
 
 /** Re-exported so existing `from '../visits/visits.module.js'` imports keep working. */
@@ -559,7 +564,7 @@ export class VisitsService {
         booking: {
           include: {
             customer: { select: { id: true, phone: true } },
-            caregiver: { select: { userId: true, user: { select: { fullName: true } } } },
+            caregiver: { select: { id: true, userId: true, user: { select: { fullName: true } } } },
           },
         },
       },
@@ -572,7 +577,28 @@ export class VisitsService {
     }
     const from = visit.status;
     let bookingCompleted = false;
+    const cgId = (visit.booking.caregiver as { id?: string } | null)?.id;
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (to === VisitStatus.EN_ROUTE && cgId) {
+        if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+          await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
+            .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cg:${cgId}`}))`;
+        }
+        if (typeof (tx.visit as { count?: unknown } | undefined)?.count === 'function') {
+          const activeInTx = await tx.visit.count({
+            where: {
+              id: { not: visitId },
+              booking: { caregiverId: cgId },
+              status: { in: BLOCKING_ACTIVE_VISIT_STATUSES },
+            },
+          });
+          if (activeInTx > 0) {
+            throw new BadRequestException(
+              'You already have an active visit or pending checkout; complete it before starting another visit',
+            );
+          }
+        }
+      }
       const result = await tx.visit.update({
         where: { id: visitId },
         data: { status: to, ...extra },
@@ -680,6 +706,19 @@ export class VisitsService {
 
   /** FR-C9 / TRD §6.3: "Visit day arrives" caregiver action. */
   async enRoute(user: AuthUser, id: string) {
+    const caregiverId = await this.caregiverProfileId(user);
+    const activeElsewhere = await this.prisma.visit.count({
+      where: {
+        id: { not: id },
+        booking: { caregiverId },
+        status: { in: BLOCKING_ACTIVE_VISIT_STATUSES },
+      },
+    });
+    if (activeElsewhere > 0) {
+      throw new BadRequestException(
+        'You already have an active visit or pending checkout; complete it before starting another visit',
+      );
+    }
     return this.runCaregiverTransition(user, id, VisitStatus.EN_ROUTE, {
       enRouteAt: new Date(),
     });

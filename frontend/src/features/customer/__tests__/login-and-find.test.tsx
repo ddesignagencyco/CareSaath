@@ -17,7 +17,7 @@ const en = messages.en;
 
 const results = {
   items: [
-    { ...caregiver, availabilityRules: undefined },
+    caregiver,
     { ...caregiver, id: "cg2", user: { fullName: "Sadia Malik" }, ratingAverage: "0", ratingCount: 0, specialty: "ELDERLY_CARE", ratePerVisit: 180000 },
   ],
   page: 1,

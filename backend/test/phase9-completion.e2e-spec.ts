@@ -251,7 +251,28 @@ describe('Phase 9 completions (e2e)', () => {
     expect(good.body.checkInMethod).toBe('OTP');
   });
 
+  it('raises an SOS that becomes a CRITICAL incident and alerts admins (FR-C14)', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/v1/sos')
+      .set(bearer(customerToken))
+      .send({ visitId, note: 'Patient collapsed' });
+    expect(res.status).toBe(201);
+    expect(res.body.incident.priority).toBe('CRITICAL');
+    expect(res.body.incident.source).toBe('SOS');
+
+    const adminList = await request(app.getHttpServer())
+      .get('/api/v1/admin/safety-incidents?status=OPEN')
+      .set(bearer(adminToken));
+    expect(adminList.status).toBe(200);
+    const ids = (adminList.body.items as Array<{ id: string }>).map((i) => i.id);
+    expect(ids).toContain(res.body.incident.id);
+  });
+
   it('reschedules a confirmed visit into a linked replacement (FR-C13)', async () => {
+    // Finish the earlier active visit so the customer can open a new booking under the 1-active-booking rule.
+    await prisma.visit.update({ where: { id: visitId }, data: { status: 'COMPLETED' } });
+    await prisma.booking.update({ where: { id: bookingId }, data: { status: 'COMPLETED' } });
+
     const create = await request(app.getHttpServer())
       .post('/api/v1/customer/bookings')
       .set(bearer(customerToken))
@@ -264,6 +285,7 @@ describe('Phase 9 completions (e2e)', () => {
         timeWindowStart: '09:00',
         timeWindowEnd: '11:00',
       });
+    expect(create.status).toBe(201);
     const targetVisitId = create.body.visits[0].id;
     await request(app.getHttpServer())
       .post(`/api/v1/caregiver/bookings/${create.body.id}/accept`)
@@ -284,22 +306,5 @@ describe('Phase 9 completions (e2e)', () => {
 
     const original = await prisma.visit.findUniqueOrThrow({ where: { id: targetVisitId } });
     expect(original.status).toBe('CANCELLED');
-  });
-
-  it('raises an SOS that becomes a CRITICAL incident and alerts admins (FR-C14)', async () => {
-    const res = await request(app.getHttpServer())
-      .post('/api/v1/sos')
-      .set(bearer(customerToken))
-      .send({ visitId, note: 'Patient collapsed' });
-    expect(res.status).toBe(201);
-    expect(res.body.incident.priority).toBe('CRITICAL');
-    expect(res.body.incident.source).toBe('SOS');
-
-    const adminList = await request(app.getHttpServer())
-      .get('/api/v1/admin/safety-incidents?status=OPEN')
-      .set(bearer(adminToken));
-    expect(adminList.status).toBe(200);
-    const ids = (adminList.body.items as Array<{ id: string }>).map((i) => i.id);
-    expect(ids).toContain(res.body.incident.id);
   });
 });

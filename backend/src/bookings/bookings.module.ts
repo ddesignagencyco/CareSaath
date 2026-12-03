@@ -62,15 +62,17 @@ import { NotificationsModule, NotificationsService } from '../notifications/noti
 import { PromosModule, PromosService } from '../promos/promos.module.js';
 import { PlatformConfigModule, ConfigService } from '../config/platform-config.module.js';
 import { distanceMeters } from '../visits/visits.module.js';
+import { imminentConfirmedVisitWhere, scheduledVisitInstant } from '../common/pakistan-time.js';
 import { CaregiversModule, CaregiversService } from '../caregivers/caregivers.module.js';
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-/** A caregiver actively engaged with a patient right now; a future CONFIRMED visit is fine. */
+/** A caregiver actively engaged with a patient or finishing checkout (note/payment pending). */
 const ACTIVE_VISIT_STATUSES: VisitStatus[] = [
   VisitStatus.EN_ROUTE,
   VisitStatus.CHECKED_IN,
   VisitStatus.IN_PROGRESS,
+  VisitStatus.CHECKED_OUT,
 ];
 
 /** A visit the caregiver has already committed to; a new overlapping slot must not be accepted. */
@@ -79,7 +81,17 @@ const COMMITTED_VISIT_STATUSES: VisitStatus[] = [
   VisitStatus.EN_ROUTE,
   VisitStatus.CHECKED_IN,
   VisitStatus.IN_PROGRESS,
+  VisitStatus.CHECKED_OUT,
 ];
+
+/** Anti-abuse limit on customer-initiated cancellations in a rolling 24h window. */
+const MAX_CUSTOMER_CANCELS_PER_24H = 3;
+
+/** Anti-spam limit on rescheduling visits under a single booking. */
+const MAX_RESCHEDULES_PER_BOOKING = 3;
+
+/** Cooldown (minutes) before a customer can re-book the exact same caregiver after cancelling them. */
+const SAME_CAREGIVER_CANCEL_COOLDOWN_MINUTES = 30;
 
 function toDateOnly(value: string): Date {
   return new Date(`${value}T00:00:00.000Z`);
@@ -174,6 +186,26 @@ export class CreateBookingDto {
   @IsOptional()
   @IsBoolean()
   isImmediate?: boolean;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'Optional existing open booking UUID to atomically cancel and replace when the customer confirms overriding their pending/scheduled booking.',
+  })
+  @IsOptional()
+  @IsUUID()
+  replaceExistingBookingId?: string;
+
+  @ApiPropertyOptional({
+    example: 300000,
+    description:
+      'Optional customer-offered rate per visit (paisa). Must satisfy the caregiver pricing bracket and never go below minRatePerVisit.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1000)
+  @Type(() => Number)
+  offeredRate?: number;
 }
 
 export class CancelBookingDto {
@@ -358,6 +390,101 @@ export class BookingsService {
     );
   }
 
+  /**
+   * Hold a caregiver back from new immediate (ASAP) bookings when they have a CONFIRMED
+   * scheduled visit starting soon (configurable via `booking.immediateLockBeforeConfirmedMinutes`).
+   */
+  private async assertNoImminentConfirmedVisit(
+    db: { visit: PrismaService['visit'] },
+    caregiverId: string,
+    excludeBookingId?: string,
+    message = 'This caregiver has an upcoming confirmed visit starting soon and cannot take an urgent booking right now',
+  ): Promise<void> {
+    const lockMinutes = await this.config.getNumber('booking.immediateLockBeforeConfirmedMinutes');
+    const imminentWhere = imminentConfirmedVisitWhere(new Date(), lockMinutes);
+    if (!imminentWhere) return;
+    const upcoming = await db.visit.findMany({
+      where: {
+        ...imminentWhere,
+        booking: {
+          caregiverId,
+          ...(excludeBookingId ? { id: { not: excludeBookingId } } : {}),
+        },
+      },
+      take: 1,
+      select: { id: true },
+    });
+    if (upcoming.length > 0) {
+      throw new ConflictException(message);
+    }
+  }
+
+  /** Ensure a caregiver has no live active visit (for ASAP requests) or overlapping committed visit on the slot. */
+  private async assertCaregiverSlotOpen(
+    db: { visit: PrismaService['visit'] },
+    caregiverId: string,
+    opts: {
+      occurrences?: Date[];
+      startDate?: Date | null;
+      endDate?: Date | null;
+      timeWindowStart?: string | null;
+      timeWindowEnd?: string | null;
+      isImmediate?: boolean;
+      excludeBookingId?: string;
+      isCaregiverActor?: boolean;
+    },
+  ): Promise<void> {
+    if (opts.isImmediate && !opts.isCaregiverActor) {
+      const liveVisit = await db.visit.findFirst({
+        where: { status: { in: ACTIVE_VISIT_STATUSES }, booking: { caregiverId } },
+        select: { id: true },
+      });
+      if (liveVisit) {
+        throw new ConflictException(
+          'This caregiver is currently on an active visit and cannot take an urgent booking right now',
+        );
+      }
+    }
+    const hasDates = (opts.occurrences && opts.occurrences.length > 0) || (opts.startDate && opts.endDate);
+    if (hasDates && opts.timeWindowStart && opts.timeWindowEnd) {
+      const scheduledDate =
+        opts.occurrences && opts.occurrences.length > 0
+          ? { in: opts.occurrences }
+          : { gte: opts.startDate!, lte: opts.endDate! };
+      const clash = await db.visit.findMany({
+        where: {
+          status: { in: COMMITTED_VISIT_STATUSES },
+          booking: {
+            caregiverId,
+            ...(opts.excludeBookingId ? { id: { not: opts.excludeBookingId } } : {}),
+          },
+          scheduledDate,
+          timeWindowStart: { lt: opts.timeWindowEnd },
+          timeWindowEnd: { gt: opts.timeWindowStart },
+        },
+        take: 1,
+        select: { id: true },
+      });
+      if (clash.length > 0) {
+        throw new ConflictException(
+          opts.isCaregiverActor
+            ? 'This booking overlaps a visit you have already confirmed for that time'
+            : 'This caregiver already has another confirmed visit overlapping your chosen time slot',
+        );
+      }
+    }
+    if (opts.isImmediate) {
+      await this.assertNoImminentConfirmedVisit(
+        db,
+        caregiverId,
+        opts.excludeBookingId,
+        opts.isCaregiverActor
+          ? 'You have an upcoming confirmed visit starting soon; honour it before accepting an urgent request'
+          : undefined,
+      );
+    }
+  }
+
   /** Immediate bookings require the caregiver to already be near the visit address. */
   private async assertCaregiverNearby(
     caregiver: { currentLat: Prisma.Decimal | null; currentLng: Prisma.Decimal | null },
@@ -382,67 +509,16 @@ export class BookingsService {
     }
   }
 
-  /**
-   * Rejects a booking that falls outside the caregiver's weekly availability
-   * rules or on a blacked-out date. A caregiver with no rules at all is
-   * treated as unrestricted (so caregivers who never set up a schedule are
-   * not retroactively blocked); once they have rules for some days, a day
-   * with no matching rule is unavailable.
-   */
-  private async assertCaregiverAvailable(
-    caregiverId: string,
-    occurrences: Date[],
-    timeWindowStart: string,
-    timeWindowEnd: string,
-  ): Promise<void> {
-    const [rules, blocks] = await Promise.all([
-      this.prisma.availabilityRule.findMany({ where: { caregiverId } }),
-      this.prisma.availabilityBlock.findMany({ where: { caregiverId } }),
-    ]);
-    for (const date of occurrences) {
-      const iso = date.toISOString().slice(0, 10);
-      const blocked = blocks.some((b) => date >= b.startDate && date <= b.endDate);
-      if (blocked) {
-        throw new BadRequestException(`The caregiver is unavailable on ${iso} (blacked-out date)`);
-      }
-      if (rules.length === 0) {
-        continue;
-      }
-      // AvailabilityRule.dayOfWeek and getUTCDay() share the 0=Sunday..6=Saturday convention.
-      const dayOfWeek = date.getUTCDay();
-      const covered = rules.some(
-        (r) => r.dayOfWeek === dayOfWeek && timeWindowStart >= r.startTime && timeWindowEnd <= r.endTime,
-      );
-      if (!covered) {
-        throw new BadRequestException(
-          `The caregiver is not available on ${iso} between ${timeWindowStart}-${timeWindowEnd}`,
-        );
-      }
-    }
-  }
-
-  /**
-   * Sub-city precision: a caregiver with no zones defined for the address's
-   * city covers the whole city (backward compatible); one with zones must
-   * actually have a zone whose radius reaches the address.
-   */
-  private async assertCaregiverCoversAddress(
-    caregiverId: string,
-    address: { city: string; latitude: Prisma.Decimal | number | string; longitude: Prisma.Decimal | number | string },
-  ): Promise<void> {
-    const zones = await this.prisma.caregiverServiceArea.findMany({
-      where: { caregiverId, city: address.city },
-    });
-    if (zones.length === 0) {
-      return;
-    }
-    const covered = zones.some(
-      (z) =>
-        distanceMeters(Number(address.latitude), Number(address.longitude), Number(z.latitude), Number(z.longitude)) <=
-        z.radiusMeters,
-    );
-    if (!covered) {
-      throw new BadRequestException('This caregiver does not cover your address area');
+  /** Caregivers cover their registered service cities in full (whole-city coverage). */
+  private assertCaregiverCoversCity(
+    serviceArea: unknown,
+    city?: string | null,
+  ): void {
+    if (!city) return;
+    const cities = (serviceArea as { cities?: string[] } | null | undefined)?.cities;
+    if (!Array.isArray(cities) || cities.length === 0) return;
+    if (!cities.includes(city)) {
+      throw new BadRequestException('This caregiver does not serve your selected city');
     }
   }
 
@@ -497,10 +573,6 @@ export class BookingsService {
     if (!caregiver) {
       throw new NotFoundException('Caregiver not available');
     }
-    if (dto.isImmediate) {
-      await this.assertCaregiverNearby(caregiver, address);
-    }
-
     const occurrences = expandOccurrences(
       startDate,
       endDate,
@@ -510,38 +582,38 @@ export class BookingsService {
     if (occurrences.length === 0) {
       throw new BadRequestException('The recurrence rule produces no visits');
     }
-    // Immediate (available-now) bookings bypass the weekly-schedule/hours check — the caregiver
-    // opted in to ASAP work right now, and the nearby-now search already excludes anyone mid-visit.
-    if (!dto.isImmediate) {
-      await this.assertCaregiverAvailable(caregiver.id, occurrences, dto.timeWindowStart, dto.timeWindowEnd);
+    if (dto.isImmediate) {
+      await this.assertCaregiverNearby(caregiver, address);
     }
-    await this.assertCaregiverCoversAddress(caregiver.id, address);
-
-    // Prevent double-booking the same patient for an overlapping date and time window
-    // (whether with the same caregiver or a different caregiver) while another booking is open.
-    const duplicate = await this.prisma.booking.findFirst({
-      where: {
-        patientId: dto.patientId,
-        status: { in: [BookingStatus.REQUESTED, BookingStatus.CONFIRMED] },
-        startDate: { lte: endDate },
-        endDate: { gte: startDate },
-        timeWindowStart: { lt: dto.timeWindowEnd },
-        timeWindowEnd: { gt: dto.timeWindowStart },
-      },
-      select: { id: true },
+    this.assertCaregiverCoversCity(caregiver.serviceArea, address.city);
+    await this.assertCaregiverSlotOpen(this.prisma, caregiver.id, {
+      occurrences,
+      timeWindowStart: dto.timeWindowStart,
+      timeWindowEnd: dto.timeWindowEnd,
+      isImmediate: dto.isImmediate,
+      excludeBookingId: dto.replaceExistingBookingId,
     });
-    if (duplicate) {
-      throw new ConflictException(
-        'This patient already has an active or pending booking for that time',
-      );
-    }
 
     const now = new Date();
     const respondWindowMinutes = await this.config.getNumber(
       dto.isImmediate ? 'booking.immediateRespondWindowMinutes' : 'booking.respondWindowMinutes',
     );
     const respondBy = new Date(now.getTime() + respondWindowMinutes * 60 * 1000);
-    const rateSnapshot = caregiver.ratePerVisit;
+    let rateSnapshot = caregiver.ratePerVisit;
+    if (dto.offeredRate !== undefined) {
+      const minAllowed = caregiver.minRatePerVisit ?? caregiver.ratePerVisit;
+      if (dto.offeredRate < minAllowed) {
+        throw new BadRequestException(
+          'Offered fee cannot be less than the caregiver minimum fee',
+        );
+      }
+      if (caregiver.maxRatePerVisit !== null && caregiver.maxRatePerVisit !== undefined && dto.offeredRate > caregiver.maxRatePerVisit) {
+        throw new BadRequestException(
+          'Offered fee cannot exceed the caregiver maximum fee',
+        );
+      }
+      rateSnapshot = dto.offeredRate;
+    }
 
     let promoId: string | null = null;
     let discountAmount = 0;
@@ -551,7 +623,72 @@ export class BookingsService {
       discountAmount = quote.discountAmount;
     }
 
-    const booking = await this.prisma.$transaction(async (tx) => {
+    const { booking, replacedBooking } = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
+          .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cust:${user.sub}`}))`;
+      }
+      const db =
+        typeof (tx.visit as { findFirst?: unknown } | undefined)?.findFirst === 'function'
+          ? tx
+          : this.prisma;
+
+      const state = await this.loadCustomerBlockingState(db, user.sub);
+      if (state.hasUnpaidPayment) {
+        throw new ConflictException({
+          message: 'You have an unpaid visit balance. Complete payment before booking again.',
+          code: 'UNPAID_VISIT_PENDING',
+          details: { visitId: state.unpaidVisitId },
+        });
+      }
+      if (state.blockedByLiveVisit) {
+        throw new ConflictException({
+          message:
+            'You already have an active visit in progress or awaiting checkout completion. Complete it before creating another booking.',
+          code: 'LIVE_VISIT_IN_PROGRESS',
+          details: { visitId: state.liveVisitId },
+        });
+      }
+      await this.assertUnderSameCaregiverCooldown(db, user.sub, caregiver.id);
+
+      let replaced: typeof state.existingRaw = null;
+      if (state.existingRaw) {
+        const existing = state.existingRaw;
+        if (dto.replaceExistingBookingId !== existing.id) {
+          throw new ConflictException({
+            message:
+              'You already have an open booking. Cancel it first or confirm replacing it to continue.',
+            code: 'REPLACEABLE_BOOKING_EXISTS',
+            details: { existingBooking: state.blockingBooking },
+          });
+        }
+        await this.assertUnderDailyCancelLimit(db, user.sub);
+
+        const cancelledExisting = await tx.booking.updateMany({
+          where: { id: existing.id, status: { in: [BookingStatus.REQUESTED, BookingStatus.CONFIRMED] } },
+          data: {
+            status: BookingStatus.CANCELLED,
+            cancelledAt: now,
+            cancelledById: user.sub,
+            cancelReason: 'Replaced by a new booking request',
+          },
+        });
+        if (cancelledExisting?.count === 0) {
+          throw new ConflictException('Your previous booking could no longer be replaced; please try again.');
+        }
+        await tx.visit.updateMany({
+          where: { bookingId: existing.id, status: { in: ['REQUESTED', 'CONFIRMED'] } },
+          data: { status: 'CANCELLED' },
+        });
+        if (existing.promoCodeId) {
+          await tx.promoCode.updateMany({
+            where: { id: existing.promoCodeId, usesCount: { gt: 0 } },
+            data: { usesCount: { decrement: 1 } },
+          });
+        }
+        replaced = existing;
+      }
+
       const created = await tx.booking.create({
         data: {
           customerId: user.sub,
@@ -585,8 +722,42 @@ export class BookingsService {
           status: 'REQUESTED' as const,
         })),
       });
-      return created;
+      return { booking: created, replacedBooking: replaced };
     });
+
+    if (replacedBooking) {
+      await this.audit.log({
+        actorId: user.sub,
+        action: 'booking.replaced',
+        entityType: 'Booking',
+        entityId: replacedBooking.id,
+        metadata: { replacedByBookingId: booking.id },
+      });
+      const oldCaregiverUserId = replacedBooking.caregiver?.userId;
+      if (oldCaregiverUserId) {
+        const oldSlot = formatBookingSlot(
+          replacedBooking.startDate,
+          replacedBooking.timeWindowStart,
+          replacedBooking.timeWindowEnd,
+        );
+        const oldService = formatServiceLabel(replacedBooking.serviceType);
+        await this.notifications.notify({
+          userId: oldCaregiverUserId,
+          event: 'booking.cancelled',
+          payload: { bookingId: replacedBooking.id },
+          message: oldSlot
+            ? `${oldService} for ${oldSlot} was cancelled by the customer.`
+            : `${oldService} was cancelled by the customer.`,
+        });
+      }
+      this.bookingChanged(
+        replacedBooking.id,
+        'cancelled',
+        BookingStatus.CANCELLED,
+        user.sub,
+        oldCaregiverUserId,
+      );
+    }
 
     if (promoId) {
       await this.promos.redeem(promoId);
@@ -597,7 +768,12 @@ export class BookingsService {
       action: 'booking.created',
       entityType: 'Booking',
       entityId: booking.id,
-      metadata: { visits: occurrences.length, caregiverId: caregiver.id, discountAmount },
+      metadata: {
+        visits: occurrences.length,
+        caregiverId: caregiver.id,
+        discountAmount,
+        ...(replacedBooking ? { replacedBookingId: replacedBooking.id } : {}),
+      },
     });
     const slot = formatBookingSlot(startDate, dto.timeWindowStart, dto.timeWindowEnd);
     const service = formatServiceLabel(caregiver.specialty);
@@ -612,6 +788,153 @@ export class BookingsService {
     });
     this.bookingChanged(booking.id, 'created', BookingStatus.REQUESTED, user.sub, caregiver.userId);
     return this.getBooking(booking.id);
+  }
+
+  private async loadCustomerBlockingState(
+    db: {
+      booking: PrismaService['booking'];
+      visit: PrismaService['visit'];
+      payment?: PrismaService['payment'];
+    },
+    customerId: string,
+  ) {
+    const unpaidPayment = db.payment?.findFirst
+      ? await db.payment.findFirst({
+          where: {
+            status: { in: ['PENDING', 'FAILED'] },
+            visit: {
+              status: { in: [VisitStatus.CHECKED_OUT, VisitStatus.COMPLETED] },
+              booking: { customerId },
+            },
+          },
+          select: { visitId: true },
+        })
+      : null;
+
+    const liveVisit = await db.visit.findFirst({
+      where: {
+        status: { in: ACTIVE_VISIT_STATUSES },
+        booking: { customerId },
+      },
+      select: { id: true, bookingId: true, status: true },
+    });
+
+    const existingRaw = await db.booking.findFirst({
+      where: {
+        customerId,
+        OR: [{ status: BookingStatus.REQUESTED }, ACTIVE_BOOKING_WHERE],
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        status: true,
+        type: true,
+        serviceType: true,
+        startDate: true,
+        endDate: true,
+        timeWindowStart: true,
+        timeWindowEnd: true,
+        isImmediate: true,
+        promoCodeId: true,
+        caregiverId: true,
+        caregiver: { select: { userId: true, user: { select: { fullName: true } } } },
+        patient: { select: { name: true } },
+        visits: { select: { id: true, status: true } },
+      },
+    });
+
+    const existingHasLiveVisit = Boolean(
+      existingRaw?.visits?.some((v) => ACTIVE_VISIT_STATUSES.includes(v.status)),
+    );
+    const blockingBooking = existingRaw
+      ? {
+          id: existingRaw.id,
+          status: existingRaw.status,
+          type: existingRaw.type,
+          serviceType: existingRaw.serviceType,
+          caregiverName: existingRaw.caregiver?.user?.fullName?.trim() || null,
+          patientName: existingRaw.patient?.name ?? 'Patient',
+          startDate: existingRaw.startDate instanceof Date ? existingRaw.startDate.toISOString().slice(0, 10) : String(existingRaw.startDate ?? ''),
+          endDate: existingRaw.endDate instanceof Date ? existingRaw.endDate.toISOString().slice(0, 10) : String(existingRaw.endDate ?? ''),
+          timeWindowStart: existingRaw.timeWindowStart,
+          timeWindowEnd: existingRaw.timeWindowEnd,
+          isImmediate: existingRaw.isImmediate,
+          hasLiveVisit: existingHasLiveVisit,
+        }
+      : null;
+
+    return {
+      hasUnpaidPayment: Boolean(unpaidPayment),
+      unpaidVisitId: unpaidPayment?.visitId,
+      blockedByLiveVisit: Boolean(liveVisit) || existingHasLiveVisit,
+      liveVisitId: liveVisit?.id ?? existingRaw?.visits?.find((v) => ACTIVE_VISIT_STATUSES.includes(v.status))?.id,
+      liveBookingId: liveVisit?.bookingId ?? (existingHasLiveVisit ? existingRaw?.id : undefined),
+      blockingBooking,
+      existingRaw,
+    };
+  }
+
+  private async assertUnderDailyCancelLimit(
+    db: { booking: PrismaService['booking'] },
+    customerId: string,
+  ): Promise<void> {
+    if (typeof db.booking?.count !== 'function') return;
+    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const cancels24h = await db.booking.count({
+      where: {
+        customerId,
+        cancelledById: customerId,
+        status: BookingStatus.CANCELLED,
+        cancelledAt: { gte: since },
+      },
+    });
+    if (cancels24h >= MAX_CUSTOMER_CANCELS_PER_24H) {
+      throw new BadRequestException(
+        'Cancellation limit reached for today. Please wait 24 hours or contact support before cancelling again.',
+      );
+    }
+  }
+
+  private async assertUnderSameCaregiverCooldown(
+    db: { booking: PrismaService['booking'] },
+    customerId: string,
+    caregiverId: string,
+  ): Promise<void> {
+    if (typeof db.booking?.count !== 'function') return;
+    const since = new Date(Date.now() - SAME_CAREGIVER_CANCEL_COOLDOWN_MINUTES * 60_000);
+    const recentSameCgCancel = await db.booking.count({
+      where: {
+        customerId,
+        caregiverId,
+        cancelledById: customerId,
+        status: BookingStatus.CANCELLED,
+        cancelledAt: { gte: since },
+      },
+    });
+    if (recentSameCgCancel > 0) {
+      throw new BadRequestException(
+        'You recently cancelled a booking with this caregiver. Please wait 30 minutes before requesting the same caregiver again, or choose another caregiver.',
+      );
+    }
+  }
+
+  async getCustomerBookingGuard(user: AuthUser) {
+    const {
+      hasUnpaidPayment,
+      unpaidVisitId,
+      blockedByLiveVisit,
+      liveVisitId,
+      liveBookingId,
+      blockingBooking,
+    } = await this.loadCustomerBlockingState(this.prisma, user.sub);
+    return {
+      hasUnpaidPayment,
+      unpaidVisitId: unpaidVisitId ?? null,
+      blockedByLiveVisit,
+      liveVisitId: liveVisitId ?? null,
+      liveBookingId: liveBookingId ?? null,
+      blockingBooking,
+    };
   }
 
   private bookingInclude() {
@@ -906,30 +1229,55 @@ export class BookingsService {
     });
     if (activeVisit) {
       throw new BadRequestException(
-        'You are currently on a visit; complete it before accepting another booking',
+        'You have an active visit or pending checkout note/payment; complete it before accepting another booking',
       );
     }
-    // Prevent double-booking: refuse if confirming this would overlap a visit the caregiver
-    // has already committed to (from another booking) on the same date and time window.
-    const clash = await this.prisma.visit.findMany({
-      where: {
-        status: { in: COMMITTED_VISIT_STATUSES },
-        booking: { caregiverId, id: { not: id } },
-        scheduledDate: { gte: booking.startDate, lte: booking.endDate },
-        timeWindowStart: { lt: booking.timeWindowEnd },
-        timeWindowEnd: { gt: booking.timeWindowStart },
-      },
-      take: 1,
-      select: { id: true },
-    });
-    if (clash.length > 0) {
-      throw new ConflictException(
-        'This booking overlaps a visit you have already confirmed for that time',
-      );
-    }
+    const recurringRule = booking.recurrenceRule as { weekdays?: number[] } | null | undefined;
+    const occurrences =
+      booking.type === BookingType.RECURRING &&
+      booking.startDate &&
+      booking.endDate &&
+      Array.isArray(recurringRule?.weekdays) &&
+      recurringRule.weekdays.length > 0
+        ? expandOccurrences(
+            new Date(booking.startDate),
+            new Date(booking.endDate),
+            BookingType.RECURRING,
+            recurringRule.weekdays,
+          )
+        : undefined;
+    const slotCheckOpts = {
+      occurrences,
+      startDate: booking.startDate,
+      endDate: booking.endDate,
+      timeWindowStart: booking.timeWindowStart,
+      timeWindowEnd: booking.timeWindowEnd,
+      isImmediate: booking.isImmediate,
+      excludeBookingId: id,
+      isCaregiverActor: true,
+    };
+    await this.assertCaregiverSlotOpen(this.prisma, caregiverId, slotCheckOpts);
     // Confirm only if the booking is STILL requested, so an in-flight expiry sweep that
     // already declined it cannot be silently overwritten (and vice-versa).
     const confirmed = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
+          .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cg:${caregiverId}`}))`;
+      }
+      if (typeof (tx.visit as { findFirst?: unknown } | undefined)?.findFirst === 'function') {
+        const liveInTx = await tx.visit.findFirst({
+          where: { status: { in: ACTIVE_VISIT_STATUSES }, booking: { caregiverId } },
+          select: { id: true },
+        });
+        if (liveInTx) {
+          throw new BadRequestException(
+            'You have an active visit or pending checkout note/payment; complete it before accepting another booking',
+          );
+        }
+      }
+      if (typeof (tx.visit as { findMany?: unknown } | undefined)?.findMany === 'function') {
+        await this.assertCaregiverSlotOpen(tx as { visit: PrismaService['visit'] }, caregiverId, slotCheckOpts);
+      }
       const res = await tx.booking.updateMany({
         where: { id, status: BookingStatus.REQUESTED },
         data: { status: BookingStatus.CONFIRMED },
@@ -1039,6 +1387,93 @@ export class BookingsService {
     return detail;
   }
 
+  /**
+   * Caregiver emergency cancellation of a previously CONFIRMED booking before travel starts.
+   * Frees the customer immediately to rebook, while recording a strike so caregivers cannot
+   * casually drop confirmed appointments for higher-paying or urgent requests.
+   */
+  async cancelCaregiver(user: AuthUser, id: string, dto: CancelBookingDto) {
+    const caregiverId = await this.caregiverProfileId(user);
+    const booking = await this.prisma.booking.findFirst({ where: { id, caregiverId } });
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+    if (booking.status !== BookingStatus.CONFIRMED) {
+      throw new BadRequestException('Only confirmed bookings can be cancelled by the caregiver');
+    }
+    const blockingVisit = await this.prisma.visit.findFirst({
+      where: {
+        bookingId: id,
+        status: { in: [...ACTIVE_VISIT_STATUSES, VisitStatus.COMPLETED] },
+      },
+      select: { id: true },
+    });
+    if (blockingVisit) {
+      throw new BadRequestException(
+        'Cannot cancel a booking once a visit is in progress, completed, or awaiting checkout',
+      );
+    }
+    const cancelled = await this.prisma.$transaction(async (tx) => {
+      const res = await tx.booking.updateMany({
+        where: { id, status: BookingStatus.CONFIRMED },
+        data: {
+          status: BookingStatus.CANCELLED,
+          cancelledAt: new Date(),
+          cancelledById: user.sub,
+          cancelReason: dto.reason ?? 'Cancelled by caregiver',
+        },
+      });
+      if (res?.count === 0) {
+        return false;
+      }
+      await tx.visit.updateMany({
+        where: { bookingId: id, status: { in: ['REQUESTED', 'CONFIRMED'] } },
+        data: { status: 'CANCELLED' },
+      });
+      if (booking.promoCodeId) {
+        await tx.promoCode.updateMany({
+          where: { id: booking.promoCodeId, usesCount: { gt: 0 } },
+          data: { usesCount: { decrement: 1 } },
+        });
+      }
+      return true;
+    });
+    if (!cancelled) {
+      throw new ConflictException('This booking can no longer be cancelled');
+    }
+    await this.audit.log({
+      actorId: user.sub,
+      action: 'booking.cancelled_by_caregiver',
+      entityType: 'Booking',
+      entityId: id,
+      metadata: { reason: dto.reason ?? null },
+    });
+    const detail = await this.getBooking(id);
+    const cgName = detail.caregiver?.user?.fullName?.trim() || 'Your caregiver';
+    const service = formatServiceLabel(detail.serviceType ?? booking.serviceType);
+    const slot = formatBookingSlot(
+      detail.startDate ?? booking.startDate,
+      detail.timeWindowStart ?? booking.timeWindowStart,
+      detail.timeWindowEnd ?? booking.timeWindowEnd,
+    );
+    const reason = dto.reason?.trim();
+    const cancelMsg = `${cgName} cancelled your ${service}${slot ? ` for ${slot}` : ''}.${reason ? ` Reason: ${reason}` : ''} You can now book another caregiver.`;
+    await this.notifyCustomer(
+      booking.customerId,
+      'booking.cancelled',
+      { bookingId: id },
+      cancelMsg,
+    );
+    this.bookingChanged(id, 'cancelled', BookingStatus.CANCELLED, booking.customerId, user.sub);
+    await this.caregivers.recordStrike(caregiverId, 'DECLINED', id, {
+      actorId: user.sub,
+      note: reason
+        ? `Cancelled confirmed booking: ${reason}`
+        : 'Cancelled confirmed booking',
+    });
+    return detail;
+  }
+
   /** FR-C13 (gap-fill): cancel a booking that has not started. */
   async cancelCustomer(user: AuthUser, id: string, dto: CancelBookingDto) {
     const booking = await this.prisma.booking.findFirst({
@@ -1050,6 +1485,39 @@ export class BookingsService {
     if (booking.status !== BookingStatus.REQUESTED && booking.status !== BookingStatus.CONFIRMED) {
       throw new BadRequestException('Only requested or confirmed bookings can be cancelled');
     }
+    const activeVisit = await this.prisma.visit.findFirst({
+      where: { bookingId: id, status: { in: ACTIVE_VISIT_STATUSES } },
+      select: { id: true },
+    });
+    if (activeVisit) {
+      throw new BadRequestException(
+        'Cannot cancel a booking once the caregiver is on the way or the visit has started',
+      );
+    }
+    if (booking.status === BookingStatus.CONFIRMED) {
+      const noticeMinutes = await this.config.getNumber('booking.cancelNoticeMinutes').catch(() => 0);
+      if (noticeMinutes > 0) {
+        const nextVisit = await this.prisma.visit.findFirst({
+          where: { bookingId: id, status: VisitStatus.CONFIRMED },
+          orderBy: [{ scheduledDate: 'asc' }, { timeWindowStart: 'asc' }],
+          select: { scheduledDate: true, timeWindowStart: true, timeWindowEnd: true },
+        });
+        const vDate = nextVisit?.scheduledDate ?? booking.startDate;
+        const vStart = nextVisit?.timeWindowStart ?? booking.timeWindowStart;
+        const vEnd = nextVisit?.timeWindowEnd ?? booking.timeWindowEnd;
+        if (vDate && vStart && vEnd) {
+          const nowMs = Date.now();
+          const startMs = scheduledVisitInstant(new Date(vDate), vStart).getTime();
+          const endMs = scheduledVisitInstant(new Date(vDate), vEnd).getTime();
+          if (endMs > nowMs && startMs - noticeMinutes * 60_000 <= nowMs) {
+            throw new BadRequestException(
+              'Cannot cancel a confirmed booking within the required notice window before it starts',
+            );
+          }
+        }
+      }
+    }
+    await this.assertUnderDailyCancelLimit(this.prisma, user.sub);
     const cancelled = await this.prisma.$transaction(async (tx) => {
       const res = await tx.booking.updateMany({
         where: { id, status: { in: [BookingStatus.REQUESTED, BookingStatus.CONFIRMED] } },
@@ -1135,16 +1603,15 @@ export class BookingsService {
     if (!reschedulable.includes(visit.status as (typeof reschedulable)[number])) {
       throw new BadRequestException('Only requested or confirmed visits can be rescheduled');
     }
-    // Hold the new date/time to the same guarantees as a fresh booking: the caregiver's
-    // weekly schedule and blackout dates must allow it (the create path enforces this; the
-    // reschedule path previously skipped it, letting a visit land on a blacked-out day).
-    await this.assertCaregiverAvailable(
-      booking.caregiver.id,
-      [toDateOnly(dto.newDate)],
-      dto.timeWindowStart,
-      dto.timeWindowEnd,
-    );
-    // And don't let the replacement overlap another visit the caregiver has committed to.
+    const priorReschedules = await this.prisma.visit.count({
+      where: { bookingId, rescheduledFromId: { not: null } },
+    });
+    if (priorReschedules >= MAX_RESCHEDULES_PER_BOOKING) {
+      throw new BadRequestException(
+        'Reschedule limit reached for this booking. Please keep this slot or cancel if you need a new plan.',
+      );
+    }
+    // Don't let the replacement overlap another visit the caregiver has committed to.
     const clash = await this.prisma.visit.findMany({
       where: {
         status: { in: COMMITTED_VISIT_STATUSES },
@@ -1289,6 +1756,16 @@ export class CustomerBookingsController {
     return this.bookings.listCustomer(user, query);
   }
 
+  @Get('active-guard')
+  @ApiOperation({
+    summary: 'Check whether customer has a blocking live visit, unpaid bill, or open booking',
+    description:
+      'Returns active-booking concurrency state before creating a new booking so the client can show a live-visit block or confirm replacing an existing open booking.',
+  })
+  activeGuard(@CurrentUser() user: AuthUser) {
+    return this.bookings.getCustomerBookingGuard(user);
+  }
+
   @Get(':id')
   @ApiOperation({
     summary: 'Get booking details by ID',
@@ -1407,6 +1884,20 @@ export class CaregiverBookingsController {
     @Body() dto: RejectBookingDto,
   ) {
     return this.bookings.decline(user, id, dto);
+  }
+
+  @Patch(':id/cancel')
+  @ApiOperation({
+    summary: 'Cancel confirmed booking (records strike)',
+    description:
+      'Allows a caregiver to release a confirmed booking before travel starts in an emergency, freeing the customer immediately while recording a strike.',
+  })
+  cancel(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CancelBookingDto,
+  ) {
+    return this.bookings.cancelCaregiver(user, id, dto);
   }
 
   @Get(':id/prescriptions/:documentId')

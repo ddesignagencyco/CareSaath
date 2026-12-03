@@ -32,6 +32,8 @@ export const caregiver: PublicCaregiver = {
   id: "cg1",
   specialty: "NURSING",
   ratePerVisit: 250000,
+  minRatePerVisit: 200000,
+  maxRatePerVisit: 350000,
   experienceYears: 8,
   bio: "Registered nurse.",
   ratingAverage: "4.8",
@@ -42,7 +44,8 @@ export const caregiver: PublicCaregiver = {
   licenseBody: "PNC",
   photoUrl: null,
   createdAt: T,
-  availabilityRules: [1, 2, 3, 4, 5].map((dayOfWeek) => ({ dayOfWeek, startTime: "08:00", endTime: "18:00" })),
+  onActiveVisit: false,
+  busySlots: [],
 };
 
 export const patient: PatientProfile = {

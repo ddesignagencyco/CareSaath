@@ -136,6 +136,24 @@ export const CONFIG_DEFINITIONS: ConfigDefinition[] = [
     envDefault: 15,
     description: 'Minutes before the visit time window start a caregiver may check in. Earlier check-ins are rejected on both web and mobile. 0 disables the check.',
   },
+  {
+    key: 'booking.immediateLockBeforeConfirmedMinutes',
+    envVar: 'BOOKING_IMMEDIATE_LOCK_BEFORE_CONFIRMED_MINUTES',
+    envDefault: 45,
+    description: 'Minutes before a caregiver\'s next CONFIRMED scheduled visit within which they are excluded from new immediate (ASAP) bookings so scheduled patients are not missed; 0 disables.',
+  },
+  {
+    key: 'visit.noShowGraceMinutes',
+    envVar: 'VISIT_NO_SHOW_GRACE_MINUTES',
+    envDefault: 30,
+    description: 'Minutes past a CONFIRMED visit\'s window end before the automated sweep cancels the abandoned visit, frees the customer, and records a NO_SHOW strike; 0 disables.',
+  },
+  {
+    key: 'caregiver.strikeOnExpiry',
+    envVar: 'CAREGIVER_STRIKE_ON_EXPIRY',
+    envDefault: 1,
+    description: 'When 1, letting a requested booking expire without responding records a strike on the caregiver; 0 disables expiry strikes.',
+  },
 ];
 
 const CONFIG_CACHE_TTL_SECONDS = 60;

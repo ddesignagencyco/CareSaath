@@ -25,6 +25,14 @@ describe('CallSignalingService.startCall', () => {
     prisma.callLog.create.mockResolvedValue({ id: 'call-1', visitId: 'v-1', callerId: 'u-a', calleeId: 'u-b' });
     const result = await service.startCall('v-1', 'u-a', 'u-b');
     expect(result).toMatchObject({ id: 'call-1' });
+    expect(prisma.visit.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: expect.arrayContaining(['CONFIRMED', 'EN_ROUTE', 'CHECKED_IN', 'IN_PROGRESS', 'CHECKED_OUT']) },
+          booking: expect.objectContaining({ status: 'CONFIRMED' }),
+        }),
+      }),
+    );
     expect(prisma.callLog.create).toHaveBeenCalledWith({
       data: { visitId: 'v-1', callerId: 'u-a', calleeId: 'u-b', status: 'INITIATED' },
     });

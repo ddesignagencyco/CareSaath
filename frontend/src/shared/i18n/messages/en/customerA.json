@@ -177,6 +177,11 @@
     "bookVisit": "Book a visit",
     "bookMobile": "Book {name} · {price}/visit",
     "availableNow": "Available now",
+    "onActiveVisit": "On an active visit",
+    "onActiveVisitBanner": "{name} is currently on an active visit. Immediate (ASAP) bookings are paused right now, but you can still schedule a visit for a free time slot.",
+    "rateRange": "Visit fee range: {min} – {max}",
+    "busySlotsTitle": "Booked time slots",
+    "busySlotsHint": "Times already reserved for this caregiver — pick any other open window.",
     "visitsTogether": "{count, plural, one {# visit together} other {# visits together}}",
     "recentVisitsTitle": "Recent visits with you",
     "recentVisitsHint": "Your most recent visits with this caregiver.",
@@ -235,6 +240,8 @@
       "offHours": "Outside {name}'s usual hours on {days}. They may decline; check their weekly hours on the profile.",
       "unavailable": "{name} is not available at this time on {days}. Choose another time to continue.",
       "blocked": "{name} is unavailable on {days}. Choose another date to continue.",
+      "slotBusy": "{name} already has a confirmed visit overlapping {days} at {window}. Choose another time slot.",
+      "activeVisitNotice": "{name} is currently on another active visit. Urgent (ASAP) bookings are unavailable right now, though you can schedule a free slot for later today or an upcoming day.",
       "quickSlots": "Quick times"
     },
     "errors": {
@@ -265,20 +272,37 @@
       "promoApply": "Apply",
       "promoOk": "Code applied — you save {amount} per visit",
       "promoLine": "Promo {code}",
+      "offeredFee": "Your offered fee per visit (PKR)",
+      "offeredFeeHint": "Caregiver range: {min} – {max} (default {rate})",
+      "offeredMinError": "Offered fee cannot be below the caregiver's minimum of {min}",
+      "offeredMaxError": "Offered fee cannot exceed the caregiver's maximum of {max}",
       "total": "Total",
       "price": "{price} × {count, plural, one {# visit} other {# visits}}",
       "payNote": "You pay per visit after the caregiver confirms: cash on visit, JazzCash, Easypaisa or card. Promo discounts apply to each visit."
     },
     "send": "Send booking request",
     "success": "Request sent. You'll be notified when the caregiver responds.",
-    "rxFailed": "Booking sent, but the prescription didn't upload. Add it from the booking page."
+    "rxFailed": "Booking sent, but the prescription didn't upload. Add it from the booking page.",
+    "guard": {
+      "liveBlockedTitle": "Active visit in progress",
+      "liveBlockedBody": "You currently have an active visit or pending checkout. Finish and complete payment for your current visit before booking another caregiver.",
+      "unpaidBlockedTitle": "Payment pending on a previous visit",
+      "unpaidBlockedBody": "Please complete payment on your finished visit before making a new booking.",
+      "viewCurrent": "Open current visit",
+      "scheduledNotice": "You already have a {status} booking with {caregiver} ({date}, {window}). Sending this request will cancel that booking.",
+      "confirmTitle": "Cancel existing booking and book?",
+      "confirmBody": "CareSaath allows 1 open booking at a time. Continuing will cancel your existing booking with {caregiver} ({date}, {window}) and send this new request.",
+      "confirmRecurringNote": " This is a recurring plan, so all remaining visits in that booking will be cancelled.",
+      "confirmAction": "Cancel existing & continue"
+    }
   },
   "bits": {
     "starsAria": "{value} out of 5 stars",
     "newOn": "New on CareSaath",
     "verified": "Verified",
     "experience": "{n} years experience",
-    "perVisit": "per visit"
+    "perVisit": "per visit",
+    "onActiveVisit": "On visit"
   },
   "notifications": {
     "title": "Notifications",

@@ -1,11 +1,14 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { VisitStatus } from '../generated/prisma/client.js';
+import { BookingStatus, VisitStatus } from '../generated/prisma/client.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 
-const CLOSED_VISIT_STATUSES: VisitStatus[] = [
-  VisitStatus.COMPLETED,
-  VisitStatus.CANCELLED,
-  VisitStatus.DECLINED,
+/** Calls are allowed ONLY after confirmation and before the visit finishes or closes. */
+const CALLABLE_VISIT_STATUSES: VisitStatus[] = [
+  VisitStatus.CONFIRMED,
+  VisitStatus.EN_ROUTE,
+  VisitStatus.CHECKED_IN,
+  VisitStatus.IN_PROGRESS,
+  VisitStatus.CHECKED_OUT,
 ];
 
 /**
@@ -18,7 +21,7 @@ const CLOSED_VISIT_STATUSES: VisitStatus[] = [
 export class CallSignalingService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** The two users must share an active (not yet closed) visit to call each other. */
+  /** The two users must share an active confirmed (not requested, completed, or closed) visit to call. */
   private async assertSharedActiveVisit(
     visitId: string,
     userId: string,
@@ -27,8 +30,9 @@ export class CallSignalingService {
     const visit = await this.prisma.visit.findFirst({
       where: {
         id: visitId,
-        status: { notIn: CLOSED_VISIT_STATUSES },
+        status: { in: CALLABLE_VISIT_STATUSES },
         booking: {
+          status: BookingStatus.CONFIRMED,
           OR: [
             { customerId: userId, caregiver: { userId: otherUserId } },
             { customerId: otherUserId, caregiver: { userId: userId } },
@@ -38,7 +42,7 @@ export class CallSignalingService {
       select: { id: true },
     });
     if (!visit) {
-      throw new BadRequestException('No active visit shared with that user');
+      throw new BadRequestException('No confirmed active visit shared with that user');
     }
   }
 
@@ -53,15 +57,18 @@ export class CallSignalingService {
     const visit = await this.prisma.visit.findFirst({
       where: {
         id: visitId,
-        status: { notIn: CLOSED_VISIT_STATUSES },
-        booking: { OR: [{ customerId: callerId }, { caregiver: { userId: callerId } }] },
+        status: { in: CALLABLE_VISIT_STATUSES },
+        booking: {
+          status: BookingStatus.CONFIRMED,
+          OR: [{ customerId: callerId }, { caregiver: { userId: callerId } }],
+        },
       },
       select: {
         booking: { select: { customerId: true, caregiver: { select: { userId: true } } } },
       },
     });
     if (!visit) {
-      throw new BadRequestException('No active visit to call on');
+      throw new BadRequestException('No confirmed active visit to call on');
     }
     return visit.booking.customerId === callerId
       ? visit.booking.caregiver.userId

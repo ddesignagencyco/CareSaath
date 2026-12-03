@@ -32,11 +32,12 @@ export const NOTIFICATION_EVENTS: Record<string, NotificationEventDefinition> = 
   'visit.completed': { audience: CUSTOMER, title: 'Visit completed' },
   'visit.declined': { audience: CUSTOMER, title: 'Visit declined' },
   'visit.cancelled': { audience: CUSTOMER, title: 'Visit cancelled' },
+  'visit.no_show': { audience: CUSTOMER, title: 'Visit cancelled' },
   'booking.completed': { audience: CUSTOMER_OR_CAREGIVER, title: 'Booking completed' },
 
-  // ---- Bookings & visits: caregiver-facing
+  // ---- Bookings & visits: caregiver-facing (or customer when caregiver cancels)
   'booking.requested': { audience: CAREGIVER, title: 'New booking request' },
-  'booking.cancelled': { audience: CAREGIVER, title: 'Booking cancelled' },
+  'booking.cancelled': { audience: CUSTOMER_OR_CAREGIVER, title: 'Booking cancelled' },
   'booking.prescription.uploaded': { audience: CAREGIVER, title: 'Prescription uploaded' },
   'visit.rescheduled': { audience: CAREGIVER, title: 'Visit rescheduled' },
   'review.received': { audience: CAREGIVER, title: 'New review' },

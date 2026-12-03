@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import { BookingStatus } from '../generated/prisma/client.js';
 import type { AuthUser } from '../common/decorators/current-user.decorator.js';
 import { BookingsService } from './bookings.module.js';
@@ -14,14 +14,12 @@ function makeService(overrides: Record<string, unknown> = {}) {
     },
     patientProfile: { findFirst: vi.fn() },
     address: { findFirst: vi.fn() },
-    availabilityRule: { findMany: vi.fn().mockResolvedValue([]) },
-    availabilityBlock: { findMany: vi.fn().mockResolvedValue([]) },
-    caregiverServiceArea: { findMany: vi.fn().mockResolvedValue([]) },
     booking: {
       findFirst: vi.fn(),
       findUnique: vi.fn(),
       update: vi.fn(),
-      count: vi.fn(),
+      updateMany: vi.fn(),
+      count: vi.fn().mockResolvedValue(0),
       findMany: vi.fn(),
     },
     visit: {
@@ -32,6 +30,8 @@ function makeService(overrides: Record<string, unknown> = {}) {
       create: vi.fn(),
       count: vi.fn().mockResolvedValue(0),
     },
+    payment: { findFirst: vi.fn().mockResolvedValue(null) },
+    promoCode: { updateMany: vi.fn() },
     visitStatusHistory: { create: vi.fn() },
     prescriptionDocument: { create: vi.fn(), findFirst: vi.fn() },
     $transaction: vi.fn(),
@@ -132,6 +132,98 @@ describe('BookingsService.accept', () => {
       },
     });
   });
+
+  it('rejects accepting when another visit is CHECKED_OUT (pending note or payment)', async () => {
+    const { service, prisma } = makeService();
+    prisma.booking.findFirst.mockResolvedValue({ id: 'b-2', status: BookingStatus.REQUESTED });
+    prisma.visit.findFirst.mockResolvedValue({ id: 'v-checked-out' });
+
+    await expect(service.accept(caregiverUser, 'b-2')).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.visit.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: expect.arrayContaining(['CHECKED_OUT']) },
+        }),
+      }),
+    );
+  });
+
+  it('rejects accepting an overlapping confirmed slot while freeing back-to-back or completed slots', async () => {
+    const { service, prisma } = makeService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: 'b-2',
+      status: BookingStatus.REQUESTED,
+      customerId: 'cust-1',
+      startDate: new Date('2026-11-10T00:00:00.000Z'),
+      endDate: new Date('2026-11-10T00:00:00.000Z'),
+      timeWindowStart: '10:30',
+      timeWindowEnd: '12:00',
+    });
+    prisma.visit.findMany.mockResolvedValue([{ id: 'v-1' }]);
+
+    await expect(service.accept(caregiverUser, 'b-2')).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('allows back-to-back bookings with zero forced buffer gap', async () => {
+    const { service, prisma } = makeService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: 'b-back2back',
+      status: BookingStatus.REQUESTED,
+      customerId: 'cust-1',
+      startDate: new Date('2026-11-10T00:00:00.000Z'),
+      endDate: new Date('2026-11-10T00:00:00.000Z'),
+      timeWindowStart: '11:00',
+      timeWindowEnd: '12:00',
+    });
+    prisma.visit.findFirst.mockResolvedValue(null);
+    prisma.visit.findMany.mockResolvedValue([]);
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
+      cb({ booking: { updateMany: vi.fn() }, visit: { updateMany: vi.fn() } }),
+    );
+    prisma.booking.findUnique.mockResolvedValue({
+      id: 'b-back2back',
+      status: BookingStatus.CONFIRMED,
+      customerId: 'cust-1',
+      caregiverId: 'cg-1',
+      prescriptions: [],
+    });
+
+    await expect(service.accept(caregiverUser, 'b-back2back')).resolves.toMatchObject({
+      id: 'b-back2back',
+      status: BookingStatus.CONFIRMED,
+    });
+  });
+
+  it('allows accepting a booking 3 days later when no slots overlap', async () => {
+    const { service, prisma } = makeService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: 'b-day3',
+      status: BookingStatus.REQUESTED,
+      customerId: 'cust-1',
+      startDate: new Date('2026-11-13T00:00:00.000Z'),
+      endDate: new Date('2026-11-13T00:00:00.000Z'),
+      timeWindowStart: '10:00',
+      timeWindowEnd: '11:00',
+    });
+    prisma.visit.findFirst.mockResolvedValue(null);
+    prisma.visit.findMany.mockResolvedValue([]);
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
+      cb({ booking: { updateMany: vi.fn() }, visit: { updateMany: vi.fn() } }),
+    );
+    prisma.booking.findUnique.mockResolvedValue({
+      id: 'b-day3',
+      status: BookingStatus.CONFIRMED,
+      customerId: 'cust-1',
+      caregiverId: 'cg-1',
+      prescriptions: [],
+    });
+
+    await expect(service.accept(caregiverUser, 'b-day3')).resolves.toMatchObject({
+      id: 'b-day3',
+      status: BookingStatus.CONFIRMED,
+    });
+  });
 });
 
 describe('BookingsService.decline', () => {
@@ -154,6 +246,88 @@ describe('BookingsService.decline', () => {
     await service.decline(caregiverUser, 'b-1', {});
 
     expect(caregivers.recordStrike).toHaveBeenCalledWith('cg-1', 'DECLINED', 'b-1');
+  });
+});
+
+describe('BookingsService.accept pre-schedule urgent guard & cancelCaregiver', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('blocks accepting an immediate booking when a confirmed visit starts within the guard window', async () => {
+    const { service, prisma, config } = makeService();
+    config.getNumber.mockResolvedValue(45);
+    prisma.booking.findFirst.mockResolvedValue({
+      id: 'b-urgent',
+      status: BookingStatus.REQUESTED,
+      customerId: 'cust-1',
+      isImmediate: true,
+    });
+    prisma.visit.findFirst.mockResolvedValue(null);
+    prisma.visit.findMany.mockResolvedValue([{ id: 'v-soon' }]);
+
+    await expect(service.accept(caregiverUser, 'b-urgent')).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('cancels a confirmed booking on caregiver emergency, notifies customer, and records a strike', async () => {
+    const { service, prisma, notifications, caregivers, audit } = makeService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: 'b-conf',
+      status: BookingStatus.CONFIRMED,
+      customerId: 'cust-1',
+      caregiverId: 'cg-1',
+      promoCodeId: null,
+      serviceType: 'DOCTOR',
+      startDate: new Date('2026-12-03T00:00:00.000Z'),
+      timeWindowStart: '16:00',
+      timeWindowEnd: '17:00',
+    });
+    prisma.visit.findFirst.mockResolvedValue(null);
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
+      cb({
+        booking: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+        visit: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+        promoCode: { updateMany: vi.fn() },
+      }),
+    );
+    prisma.booking.findUnique.mockResolvedValue({
+      id: 'b-conf',
+      status: BookingStatus.CANCELLED,
+      customerId: 'cust-1',
+      caregiverId: 'cg-1',
+      prescriptions: [],
+    });
+
+    const res = await service.cancelCaregiver(caregiverUser, 'b-conf', { reason: 'Family emergency' });
+
+    expect(res).toMatchObject({ id: 'b-conf', status: BookingStatus.CANCELLED });
+    expect(notifications.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'cust-1', event: 'booking.cancelled' }),
+    );
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'booking.cancelled_by_caregiver', entityId: 'b-conf' }),
+    );
+    expect(caregivers.recordStrike).toHaveBeenCalledWith(
+      'cg-1',
+      'DECLINED',
+      'b-conf',
+      expect.objectContaining({ note: expect.stringMatching(/Family emergency/) }),
+    );
+  });
+
+  it('blocks caregiver cancellation once a visit is active or completed', async () => {
+    const { service, prisma } = makeService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: 'b-active',
+      status: BookingStatus.CONFIRMED,
+      customerId: 'cust-1',
+      caregiverId: 'cg-1',
+    });
+    prisma.visit.findFirst.mockResolvedValue({ id: 'v-live' });
+
+    await expect(
+      service.cancelCaregiver(caregiverUser, 'b-active', { reason: 'Late' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });
 
@@ -184,8 +358,6 @@ describe('BookingsService.createCustomerBooking', () => {
       ...caregiverExtra,
     });
     prisma.visit.count.mockResolvedValue(0);
-    prisma.availabilityRule.findMany.mockResolvedValue([]);
-    prisma.availabilityBlock.findMany.mockResolvedValue([]);
     prisma.booking.findUnique.mockResolvedValue({
       id: 'b-1',
       customerId: 'cust-1',
@@ -247,91 +419,75 @@ describe('BookingsService.createCustomerBooking', () => {
     expect(config.getNumber).toHaveBeenCalledWith('booking.immediateRespondWindowMinutes');
   });
 
-  it('rejects a booking on a blacked-out date', async () => {
+  it('rejects a booking when the caregiver does not serve the customer address city', async () => {
     const { service, prisma } = makeService();
-    setHappyPath(prisma);
-    prisma.availabilityBlock.findMany.mockResolvedValue([
-      { startDate: new Date('2026-11-01T00:00:00.000Z'), endDate: new Date('2026-11-03T00:00:00.000Z') },
-    ]);
-    await expect(service.createCustomerBooking(customer, baseDto)).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
-  });
-
-  it('rejects a booking outside the caregiver\'s weekly availability', async () => {
-    const { service, prisma } = makeService();
-    setHappyPath(prisma);
-    // 2026-11-01 is a Sunday (dayOfWeek 0); the caregiver only set up Monday hours.
-    prisma.availabilityRule.findMany.mockResolvedValue([
-      { dayOfWeek: 1, startTime: '09:00', endTime: '17:00' },
-    ]);
-    await expect(service.createCustomerBooking(customer, baseDto)).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
-  });
-
-  it('accepts a booking that falls within the caregiver\'s weekly availability', async () => {
-    const { service, prisma, config } = makeService();
-    setHappyPath(prisma);
-    config.getNumber.mockResolvedValue(60);
-    prisma.availabilityRule.findMany.mockResolvedValue([
-      { dayOfWeek: 0, startTime: '08:00', endTime: '18:00' },
-    ]);
-    await expect(service.createCustomerBooking(customer, baseDto)).resolves.toBeDefined();
-  });
-
-  it('does not restrict booking when the caregiver has no availability rules at all', async () => {
-    const { service, prisma, config } = makeService();
-    setHappyPath(prisma);
-    config.getNumber.mockResolvedValue(60);
-    await expect(service.createCustomerBooking(customer, baseDto)).resolves.toBeDefined();
-  });
-
-  it('rejects a booking when the caregiver has zones in that city but none cover the address', async () => {
-    const { service, prisma } = makeService();
-    setHappyPath(prisma);
+    setHappyPath(prisma, { serviceArea: { cities: ['Karachi'] } });
     prisma.address.findFirst.mockResolvedValue({
       id: 'addr-1',
       city: 'Lahore',
       latitude: 31.5204,
       longitude: 74.3587,
     });
-    prisma.caregiverServiceArea.findMany.mockResolvedValue([
-      { latitude: 31.62, longitude: 74.3587, radiusMeters: 2000 }, // ~11km away
-    ]);
     await expect(service.createCustomerBooking(customer, baseDto)).rejects.toBeInstanceOf(
       BadRequestException,
     );
   });
 
-  it('accepts a booking within a defined zone\'s radius', async () => {
+  it('allows a booking anywhere inside a caregiver registered service city', async () => {
     const { service, prisma, config } = makeService();
-    setHappyPath(prisma);
+    setHappyPath(prisma, { serviceArea: { cities: ['Lahore'] } });
     config.getNumber.mockResolvedValue(60);
     prisma.address.findFirst.mockResolvedValue({
       id: 'addr-1',
       city: 'Lahore',
-      latitude: 31.5204,
-      longitude: 74.3587,
+      latitude: 31.65,
+      longitude: 74.45,
     });
-    prisma.caregiverServiceArea.findMany.mockResolvedValue([
-      { latitude: 31.5204, longitude: 74.3587, radiusMeters: 2000 },
-    ]);
     await expect(service.createCustomerBooking(customer, baseDto)).resolves.toBeDefined();
   });
 
-  it('does not restrict booking when the caregiver has no zones defined for that city', async () => {
+  it('rejects an offeredRate below the caregiver minRatePerVisit', async () => {
+    const { service, prisma } = makeService();
+    setHappyPath(prisma, { ratePerVisit: 300000, minRatePerVisit: 250000, maxRatePerVisit: 400000 });
+    await expect(
+      service.createCustomerBooking(customer, { ...baseDto, offeredRate: 200000 }),
+    ).rejects.toThrow(/minimum fee/i);
+  });
+
+  it('rejects an offeredRate above the caregiver maxRatePerVisit', async () => {
+    const { service, prisma } = makeService();
+    setHappyPath(prisma, { ratePerVisit: 300000, minRatePerVisit: 250000, maxRatePerVisit: 400000 });
+    await expect(
+      service.createCustomerBooking(customer, { ...baseDto, offeredRate: 450000 }),
+    ).rejects.toThrow(/maximum fee/i);
+  });
+
+  it('saves valid offeredRate as rateSnapshot for single and recurring bookings', async () => {
     const { service, prisma, config } = makeService();
-    setHappyPath(prisma);
+    setHappyPath(prisma, { ratePerVisit: 300000, minRatePerVisit: 250000, maxRatePerVisit: 400000 });
     config.getNumber.mockResolvedValue(60);
-    prisma.address.findFirst.mockResolvedValue({
-      id: 'addr-1',
-      city: 'Lahore',
-      latitude: 31.5204,
-      longitude: 74.3587,
+    let savedData: Record<string, unknown> | undefined;
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
+      cb({
+        booking: {
+          create: vi.fn((args: { data: Record<string, unknown> }) => {
+            savedData = args.data;
+            return Promise.resolve({ id: 'b-offer' });
+          }),
+        },
+        visit: { createMany: vi.fn() },
+      }),
+    );
+
+    await service.createCustomerBooking(customer, {
+      ...baseDto,
+      type: 'RECURRING' as never,
+      startDate: '2026-11-02',
+      endDate: '2026-11-09',
+      weekdays: [1, 3, 5],
+      offeredRate: 260000,
     });
-    prisma.caregiverServiceArea.findMany.mockResolvedValue([]);
-    await expect(service.createCustomerBooking(customer, baseDto)).resolves.toBeDefined();
+    expect(savedData?.rateSnapshot).toBe(260000);
   });
 
   it('rejects an immediate recurring booking before touching the database', async () => {
@@ -345,6 +501,143 @@ describe('BookingsService.createCustomerBooking', () => {
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.patientProfile.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('blocks creating a second booking when another scheduled/pending booking exists without replaceExistingBookingId', async () => {
+    const { service, prisma } = makeService();
+    setHappyPath(prisma);
+    prisma.booking.findFirst.mockResolvedValue({
+      id: 'b-existing',
+      status: BookingStatus.CONFIRMED,
+      type: 'SINGLE',
+      serviceType: 'DOCTOR',
+      startDate: new Date('2026-11-04T00:00:00.000Z'),
+      endDate: new Date('2026-11-04T00:00:00.000Z'),
+      timeWindowStart: '10:00',
+      timeWindowEnd: '11:00',
+      isImmediate: false,
+      promoCodeId: null,
+      caregiverId: 'cg-other',
+      caregiver: { userId: 'u-other', user: { fullName: 'Dr. Other' } },
+      patient: { name: 'Pat' },
+      visits: [{ id: 'v-old', status: 'CONFIRMED' }],
+    });
+
+    await expect(
+      service.createCustomerBooking(customer, baseDto),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'REPLACEABLE_BOOKING_EXISTS' }),
+    });
+  });
+
+  it('atomically cancels the existing scheduled booking when replaceExistingBookingId matches', async () => {
+    const { service, prisma, notifications, audit } = makeService();
+    setHappyPath(prisma);
+    const existing = {
+      id: 'b-existing',
+      status: BookingStatus.CONFIRMED,
+      type: 'SINGLE',
+      serviceType: 'DOCTOR',
+      startDate: new Date('2026-11-04T00:00:00.000Z'),
+      endDate: new Date('2026-11-04T00:00:00.000Z'),
+      timeWindowStart: '10:00',
+      timeWindowEnd: '11:00',
+      isImmediate: false,
+      promoCodeId: null,
+      caregiverId: 'cg-other',
+      caregiver: { userId: 'u-other', user: { fullName: 'Dr. Other' } },
+      patient: { name: 'Pat' },
+      visits: [{ id: 'v-old', status: 'CONFIRMED' }],
+    };
+    prisma.booking.findFirst.mockResolvedValue(existing);
+    const txBookingUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const txVisitUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const txBookingCreate = vi.fn().mockResolvedValue({ id: 'b-new' });
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
+      cb({
+        booking: { create: txBookingCreate, updateMany: txBookingUpdateMany },
+        visit: { createMany: vi.fn(), updateMany: txVisitUpdateMany },
+        promoCode: { updateMany: vi.fn() },
+      }),
+    );
+    prisma.booking.findUnique.mockResolvedValue({
+      id: 'b-new',
+      customerId: 'cust-1',
+      caregiverId: 'cg-1',
+      prescriptions: [],
+    });
+
+    const created = await service.createCustomerBooking(customer, {
+      ...baseDto,
+      replaceExistingBookingId: 'b-existing',
+    });
+
+    expect(created).toMatchObject({ id: 'b-new' });
+    expect(txBookingUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'b-existing', status: { in: [BookingStatus.REQUESTED, BookingStatus.CONFIRMED] } },
+      }),
+    );
+    expect(txVisitUpdateMany).toHaveBeenCalled();
+    expect(audit.log).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'booking.replaced', entityId: 'b-existing' }),
+    );
+    expect(notifications.notify).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'u-other', event: 'booking.cancelled' }),
+    );
+  });
+
+  it('hard-blocks new booking creation when customer has a live visit or pending checkout', async () => {
+    const { service, prisma } = makeService();
+    setHappyPath(prisma);
+    prisma.visit.findFirst.mockResolvedValue({ id: 'v-live', bookingId: 'b-live', status: 'CHECKED_OUT' });
+
+    await expect(
+      service.createCustomerBooking(customer, baseDto),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'LIVE_VISIT_IN_PROGRESS' }),
+    });
+  });
+
+  it('hard-blocks new booking creation when customer has an unpaid payment', async () => {
+    const { service, prisma } = makeService();
+    setHappyPath(prisma);
+    prisma.payment.findFirst.mockResolvedValue({ visitId: 'v-unpaid' });
+
+    await expect(
+      service.createCustomerBooking(customer, baseDto),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'UNPAID_VISIT_PENDING' }),
+    });
+  });
+
+  it('blocks cancelling once the caregiver is EN_ROUTE or visit has started', async () => {
+    const { service, prisma } = makeService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: 'b-1',
+      customerId: 'cust-1',
+      status: BookingStatus.CONFIRMED,
+    });
+    prisma.visit.findFirst.mockResolvedValue({ id: 'v-1' });
+
+    await expect(
+      service.cancelCustomer({ sub: 'cust-1', role: 'CUSTOMER', phone: '+92300' }, 'b-1', {}),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('blocks customer cancellation after reaching 24h cancel limit', async () => {
+    const { service, prisma } = makeService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: 'b-1',
+      customerId: 'cust-1',
+      status: BookingStatus.REQUESTED,
+    });
+    prisma.visit.findFirst.mockResolvedValue(null);
+    prisma.booking.count.mockResolvedValue(3);
+
+    await expect(
+      service.cancelCustomer({ sub: 'cust-1', role: 'CUSTOMER', phone: '+92300' }, 'b-1', {}),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 
@@ -400,6 +693,187 @@ describe('BookingsService.reschedule', () => {
         timeWindowEnd: '11:00',
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('blocks rescheduling once the per-booking reschedule limit is reached', async () => {
+    const { service, prisma } = makeService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: 'b-1',
+      status: BookingStatus.CONFIRMED,
+      customerId: 'cust-1',
+      caregiver: { id: 'cg-1', userId: 'u-caregiver' },
+    });
+    prisma.visit.findFirst.mockResolvedValue({ id: 'v-1', status: 'CONFIRMED' });
+    prisma.visit.count.mockResolvedValue(3);
+
+    await expect(
+      service.rescheduleCustomer(caregiverUser, 'b-1', {
+        visitId: 'v-1',
+        newDate: '2026-03-01',
+        timeWindowStart: '09:00',
+        timeWindowEnd: '11:00',
+      }),
+    ).rejects.toThrow(/Reschedule limit reached/);
+  });
+});
+
+describe('Caregiver & customer anti-spam / double-booking concurrency hardening', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const customer: AuthUser = { sub: 'cust-1', role: 'CUSTOMER', phone: '+923000000001' };
+
+  it('re-checks overlapping confirmed slots inside the accept transaction lock', async () => {
+    const { service, prisma } = makeService();
+    prisma.booking.findFirst.mockResolvedValue({
+      id: 'b-race',
+      status: BookingStatus.REQUESTED,
+      customerId: 'cust-1',
+      startDate: new Date('2026-12-04T00:00:00.000Z'),
+      endDate: new Date('2026-12-04T00:00:00.000Z'),
+      timeWindowStart: '10:00',
+      timeWindowEnd: '11:00',
+    });
+    prisma.visit.findFirst.mockResolvedValue(null);
+    prisma.visit.findMany.mockResolvedValue([]);
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
+      cb({
+        $executeRaw: vi.fn().mockResolvedValue(0),
+        visit: {
+          findFirst: vi.fn().mockResolvedValue(null),
+          findMany: vi.fn().mockResolvedValue([{ id: 'v-concurrent-winner' }]),
+          updateMany: vi.fn(),
+        },
+        booking: { updateMany: vi.fn() },
+      }),
+    );
+
+    await expect(service.accept(caregiverUser, 'b-race')).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('rejects customer booking creation when caregiver already has a confirmed visit on that slot', async () => {
+    const { service, prisma } = makeService();
+    prisma.patientProfile.findFirst.mockResolvedValue({ id: 'pat-1' });
+    prisma.address.findFirst.mockResolvedValue({
+      id: 'addr-1',
+      city: 'Lahore',
+      latitude: 31.5204,
+      longitude: 74.3587,
+    });
+    prisma.caregiverProfile.findFirst.mockResolvedValue({
+      id: 'cg-1',
+      userId: 'u-cg',
+      specialty: 'DOCTOR',
+      ratePerVisit: 3000,
+    });
+    prisma.visit.findMany.mockResolvedValue([{ id: 'v-existing-confirmed' }]);
+
+    await expect(
+      service.createCustomerBooking(customer, {
+        patientId: 'pat-1',
+        caregiverId: 'cg-1',
+        addressId: 'addr-1',
+        startDate: '2026-12-10',
+        endDate: '2026-12-10',
+        timeWindowStart: '10:00',
+        timeWindowEnd: '11:00',
+      }),
+    ).rejects.toThrow(/already has another confirmed visit overlapping/i);
+  });
+
+  it('blocks immediate customer booking when caregiver is currently on an active visit', async () => {
+    const { service, prisma } = makeService();
+    prisma.patientProfile.findFirst.mockResolvedValue({ id: 'pat-1' });
+    prisma.address.findFirst.mockResolvedValue({
+      id: 'addr-1',
+      city: 'Lahore',
+      latitude: 31.5204,
+      longitude: 74.3587,
+    });
+    prisma.caregiverProfile.findFirst.mockResolvedValue({
+      id: 'cg-1',
+      userId: 'u-cg',
+      specialty: 'DOCTOR',
+      ratePerVisit: 3000,
+      currentLat: 31.5204,
+      currentLng: 74.3587,
+    });
+    prisma.visit.findFirst.mockResolvedValue({ id: 'v-on-visit' });
+
+    await expect(
+      service.createCustomerBooking(customer, {
+        patientId: 'pat-1',
+        caregiverId: 'cg-1',
+        addressId: 'addr-1',
+        startDate: '2026-12-10',
+        endDate: '2026-12-10',
+        timeWindowStart: '10:00',
+        timeWindowEnd: '11:00',
+        isImmediate: true,
+      }),
+    ).rejects.toThrow(/currently on an active visit/i);
+  });
+
+  it('enforces a cooldown before re-booking the exact same caregiver after cancelling them', async () => {
+    const { service, prisma } = makeService();
+    prisma.patientProfile.findFirst.mockResolvedValue({ id: 'pat-1' });
+    prisma.address.findFirst.mockResolvedValue({
+      id: 'addr-1',
+      city: 'Lahore',
+      latitude: 31.5204,
+      longitude: 74.3587,
+    });
+    prisma.caregiverProfile.findFirst.mockResolvedValue({
+      id: 'cg-1',
+      userId: 'u-cg',
+      specialty: 'DOCTOR',
+      ratePerVisit: 3000,
+    });
+    prisma.visit.findFirst.mockResolvedValue(null);
+    prisma.visit.findMany.mockResolvedValue([]);
+    prisma.booking.findFirst.mockResolvedValue(null);
+    prisma.booking.count.mockResolvedValue(1);
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
+      cb({
+        booking: { create: vi.fn(), count: vi.fn().mockResolvedValue(1), findFirst: vi.fn().mockResolvedValue(null) },
+        visit: { findFirst: vi.fn().mockResolvedValue(null), createMany: vi.fn() },
+      }),
+    );
+
+    await expect(
+      service.createCustomerBooking(customer, {
+        patientId: 'pat-1',
+        caregiverId: 'cg-1',
+        addressId: 'addr-1',
+        startDate: '2026-12-10',
+        endDate: '2026-12-10',
+        timeWindowStart: '10:00',
+        timeWindowEnd: '11:00',
+      }),
+    ).rejects.toThrow(/Wait 30 minutes|30 minutes/i);
+  });
+
+  it('blocks cancelling a confirmed booking inside booking.cancelNoticeMinutes', async () => {
+    const { service, prisma, config } = makeService();
+    config.getNumber.mockResolvedValue(60);
+    const soon = new Date(Date.now() + 20 * 60_000); // 20 min from now
+    const pkt = new Date(soon.getTime() + 5 * 60 * 60_000);
+    const pktEnd = new Date(pkt.getTime() + 60 * 60_000);
+    prisma.booking.findFirst.mockResolvedValue({
+      id: 'b-soon',
+      customerId: 'cust-1',
+      status: BookingStatus.CONFIRMED,
+    });
+    prisma.visit.findFirst
+      .mockResolvedValueOnce(null) // activeVisit
+      .mockResolvedValueOnce({
+        scheduledDate: new Date(`${pkt.toISOString().slice(0, 10)}T00:00:00.000Z`),
+        timeWindowStart: pkt.toISOString().slice(11, 16),
+        timeWindowEnd: pktEnd.toISOString().slice(11, 16),
+      });
+
+    await expect(
+      service.cancelCustomer(customer, 'b-soon', { reason: 'Too soon' }),
+    ).rejects.toThrow(/notice window/i);
   });
 });
 

@@ -17,7 +17,8 @@ import { useLabels } from "@shared/i18n/use-labels";
 import type { Specialty } from "@shared/types";
 import type { NearbyCaregiver } from "@shared/customer-types";
 import { Rating, TierBadge, VerifiedTag } from "@/features/customer/components/caregiver-bits";
-import { addressesApi, caregiversApi } from "@/features/customer/lib/api/customer";
+import { BookingGuardBanner } from "@/features/customer/components/booking-guard-banner";
+import { addressesApi, bookingsApi, caregiversApi } from "@/features/customer/lib/api/customer";
 import { keys } from "@/features/customer/lib/api/keys";
 
 const SPECIALTIES: (Specialty | "ALL")[] = ["ALL", "NURSING", "PHYSIOTHERAPY", "POST_SURGERY_CARE", "ELDERLY_CARE", "DOCTOR"];
@@ -68,6 +69,7 @@ export default function EmergencyPage() {
   const t = useTranslations("customerA.emergency");
   const L = useLabels();
   const addresses = useQuery({ queryKey: keys.addresses, queryFn: addressesApi.list });
+  const guard = useQuery({ queryKey: [...keys.bookings, "active-guard"], queryFn: bookingsApi.activeGuard });
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [specialty, setSpecialty] = useState<Specialty | "ALL">("ALL");
 
@@ -89,6 +91,8 @@ export default function EmergencyPage() {
         <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning-600" />
         <p>{t("disclaimer")}</p>
       </div>
+
+      <BookingGuardBanner guard={guard.data} className="mb-5" />
 
       {addresses.data && addresses.data.length === 0 ? (
         <Card>

@@ -20,6 +20,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message: string | string[] = 'Internal server error';
     let error = 'InternalServerError';
+    let code: string | undefined;
+    let details: unknown;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -30,6 +32,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
         const obj = body as Record<string, unknown>;
         message = (obj['message'] as string | string[]) ?? exception.message;
         error = (obj['error'] as string) ?? exception.name;
+        if (typeof obj['code'] === 'string') code = obj['code'];
+        if (obj['details'] !== undefined) details = obj['details'];
       }
     } else {
       this.logger.error(
@@ -42,6 +46,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
       statusCode: status,
       error,
       message,
+      ...(code ? { code } : {}),
+      ...(details !== undefined ? { details } : {}),
       path: request.url,
       timestamp: new Date().toISOString(),
     });

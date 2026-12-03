@@ -118,6 +118,7 @@
     "calling": "Calling…",
     "ringing": "Ringing…",
     "incomingCall": "Incoming call",
+    "closedNotice": "This booking is completed — messaging and calls are closed.",
     "callOutgoing": "Outgoing call",
     "callIncoming": "Incoming call",
     "callMissed": "Missed call",

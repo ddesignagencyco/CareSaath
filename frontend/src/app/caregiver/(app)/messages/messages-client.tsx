@@ -23,9 +23,17 @@ function useCaregiverChatTransport(): ChatTransport {
   const metaByCustomer = useMemo(() => {
     const map: Record<string, { visitId?: string; serviceType?: Specialty }> = {};
     for (const b of bookings.data?.items ?? []) {
-      const active = b.visits?.find((v) => !["COMPLETED", "CANCELLED", "DECLINED"].includes(v.status));
+      const active =
+        b.status === "CONFIRMED"
+          ? b.visits?.find((v) =>
+              ["CONFIRMED", "EN_ROUTE", "CHECKED_IN", "IN_PROGRESS", "CHECKED_OUT"].includes(v.status),
+            )
+          : undefined;
       const cur = map[b.customerId];
-      map[b.customerId] = { visitId: active?.id ?? cur?.visitId ?? b.visits?.[0]?.id, serviceType: cur?.serviceType ?? b.serviceType };
+      map[b.customerId] = {
+        visitId: cur?.visitId ?? active?.id,
+        serviceType: cur?.serviceType ?? b.serviceType,
+      };
     }
     return map;
   }, [bookings.data]);

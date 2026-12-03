@@ -221,10 +221,10 @@ export default function TodayPage() {
             <div className="flex h-full flex-col items-center justify-center p-5">
               <EmptyState icon={CalendarCheck2} title={t("noUpcoming")} description={t("noUpcomingHint")} />
               <Link
-                href="/caregiver/availability"
+                href="/caregiver/visits"
                 className="-mt-4 inline-flex h-10 items-center gap-1.5 rounded-full bg-brand-700 px-5 text-xs font-bold text-white transition-colors hover:bg-brand-800"
               >
-                Update availability <ArrowRight className="rtl:-scale-x-100 size-3.5" />
+                {t("allVisits")} <ArrowRight className="rtl:-scale-x-100 size-3.5" />
               </Link>
             </div>
           )}
