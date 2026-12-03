@@ -104,6 +104,9 @@ export interface MyCaregiverProfile extends CaregiverProfileRow {
   badge?: CaregiverBadge;
   /** Opted in to immediate (ASAP/emergency) requests. */
   acceptingImmediate?: boolean;
+  /** True when live app location heartbeat is fresh. */
+  locationActive?: boolean;
+  locationUpdatedAt?: string | null;
   /** Actually bookable right now: acceptingImmediate + a fresh live fix + not mid-visit/blacked out. */
   availableNow?: boolean;
 }
@@ -478,10 +481,63 @@ export interface AppNotification {
   userId: string;
   channel: NotificationChannel;
   event: string;
+  title?: string | null;
+  body?: string | null;
   payload: Record<string, unknown>;
   status: "QUEUED" | "SENT" | "FAILED";
   sentAt: string | null;
   /** Null while unread; set when the user marks it read (POST /notifications/read). */
   readAt: string | null;
   createdAt: string;
+}
+
+/* ---- Live Urgent Care Radar ---------------------------------------------- */
+
+export type CareRequestStatus = "OPEN" | "ACCEPTED" | "CANCELLED" | "EXPIRED";
+export type CareOfferStatus = "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "WITHDRAWN";
+
+export interface CaregiverRadarOffer {
+  id: string;
+  offeredRate: number;
+  note: string | null;
+  status: CareOfferStatus;
+  expiresAt: string;
+}
+
+export interface CaregiverRadarRequest {
+  id: string;
+  specialty: Specialty;
+  offeredRate: number;
+  isUrgent: boolean;
+  bookingType: BookingType;
+  startDate: string | null;
+  endDate: string | null;
+  timeWindowStart: string | null;
+  timeWindowEnd: string | null;
+  recurrenceDays: number[];
+  visitCount: number;
+  notes: string | null;
+  lat: number;
+  lng: number;
+  city: string;
+  addressPreview: string;
+  patientFirstName: string;
+  distanceMeters: number;
+  etaMinutes: number;
+  currentRadiusMeters: number;
+  expiresAt: string;
+  createdAt: string;
+  minRatePerVisit: number | null;
+  maxRatePerVisit: number | null;
+  myOffer: CaregiverRadarOffer | null;
+}
+
+export interface CaregiverRadarResponse {
+  availableNow: boolean;
+  online?: boolean;
+  acceptingImmediate?: boolean;
+  busyUrgent?: boolean;
+  caregiverLat?: number | null;
+  caregiverLng?: number | null;
+  items: CaregiverRadarRequest[];
 }

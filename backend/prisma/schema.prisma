@@ -200,6 +200,21 @@ enum CallStatus {
   REJECTED
 }
 
+enum CareRequestStatus {
+  OPEN
+  ACCEPTED
+  CANCELLED
+  EXPIRED
+}
+
+enum CareOfferStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  WITHDRAWN
+}
+
 // ---------------------------------------------------------------------------
 // Identity and access (ERD §3.1)
 // ---------------------------------------------------------------------------
@@ -240,6 +255,7 @@ model User {
   notificationPreferences NotificationPreference[]
   pushSubscriptions       PushSubscription[]
   deviceTokens            DeviceToken[]
+  careRequests            CareRequest[]
 }
 
 model OtpCode {
@@ -277,6 +293,7 @@ model PatientProfile {
 
   user          User           @relation(fields: [ownerUserId], references: [id])
   bookings      Booking[]
+  careRequests  CareRequest[]
   medicalOrders MedicalOrder[]
 
   @@index([ownerUserId])
@@ -293,8 +310,9 @@ model Address {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  user     User      @relation(fields: [userId], references: [id])
-  bookings Booking[]
+  user         User          @relation(fields: [userId], references: [id])
+  bookings     Booking[]
+  careRequests CareRequest[]
 
   @@index([userId])
 }
@@ -355,6 +373,7 @@ model CaregiverProfile {
   visitNotes          VisitNote[]
   strikes             CaregiverStrike[]
   medicalOrdersIssued MedicalOrder[]
+  careOffers          CareOffer[]
 
   @@index([verificationStatus, specialty])
   @@index([acceptingImmediate, locationUpdatedAt])
@@ -432,6 +451,7 @@ model Booking {
   prescriptions PrescriptionDocument[]
   chatMessages  ChatMessage[]
   strikes       CaregiverStrike[]
+  careRequest   CareRequest?
 
   @@index([caregiverId, startDate])
   @@index([customerId])
@@ -599,6 +619,67 @@ model CaregiverStrike {
   booking   Booking?         @relation(fields: [bookingId], references: [id])
 
   @@index([caregiverId, createdAt])
+}
+
+/// Live care broadcast (urgent, scheduled, or regular plan) sent to online nearby caregivers.
+model CareRequest {
+  id                  String            @id @default(uuid())
+  customerId          String
+  patientId           String
+  addressId           String
+  specialty           Specialty
+  offeredRate         Int
+  isUrgent            Boolean           @default(true)
+  bookingType         BookingType       @default(SINGLE)
+  startDate           DateTime?         @db.Date
+  endDate             DateTime?         @db.Date
+  timeWindowStart     String?
+  timeWindowEnd       String?
+  recurrenceDays      Int[]             @default([])
+  notes               String?
+  lat                 Decimal           @db.Decimal(9, 6)
+  lng                 Decimal           @db.Decimal(9, 6)
+  city                String
+  currentRadiusMeters Int               @default(5000)
+  maxRadiusMeters     Int               @default(50000)
+  status              CareRequestStatus @default(OPEN)
+  acceptedOfferId     String?
+  bookingId           String?           @unique
+  expiresAt           DateTime
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  customer User           @relation(fields: [customerId], references: [id])
+  patient  PatientProfile @relation(fields: [patientId], references: [id])
+  address  Address        @relation(fields: [addressId], references: [id])
+  booking  Booking?       @relation(fields: [bookingId], references: [id])
+  offers   CareOffer[]
+
+  @@index([customerId, status])
+  @@index([status, expiresAt])
+  @@index([city, status])
+}
+
+/// Caregiver accept or counter-offer against an OPEN CareRequest.
+model CareOffer {
+  id             String          @id @default(uuid())
+  requestId      String
+  caregiverId    String
+  offeredRate    Int
+  etaMinutes     Int
+  distanceMeters Int
+  note           String?
+  status         CareOfferStatus @default(PENDING)
+  expiresAt      DateTime
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  request   CareRequest      @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  caregiver CaregiverProfile @relation(fields: [caregiverId], references: [id])
+
+  @@unique([requestId, caregiverId])
+  @@index([requestId, status])
+  @@index([caregiverId, status])
 }
 
 /// Audit log for in-app voice/video calls; media itself is peer-to-peer WebRTC,

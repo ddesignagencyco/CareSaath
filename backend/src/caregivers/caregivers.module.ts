@@ -71,7 +71,7 @@ import { RedisService } from '../common/redis/redis.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { AuthService } from '../auth/auth.service.js';
 import { NotificationsModule, NotificationsService } from '../notifications/notifications.module.js';
-import { RealtimeService } from '../realtime/realtime.service.js';
+import { RealtimeEvents, RealtimeService } from '../realtime/realtime.service.js';
 import { StorageService, withFileUrl } from '../common/storage/storage.module.js';
 import { Paginated, paginate } from '../common/dto/pagination.js';
 import { PlatformConfigModule, ConfigService } from '../config/platform-config.module.js';
@@ -332,6 +332,26 @@ export class SearchQueryDto {
   @IsBoolean()
   immediate?: boolean;
 
+  @ApiPropertyOptional({
+    example: 10000,
+    description: 'Optional search radius in meters (500–100000) for expanding live radar; defaults to booking.immediateMaxDistanceMeters.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(500)
+  @Max(100_000)
+  radiusMeters?: number;
+
+  @ApiPropertyOptional({
+    example: true,
+    description: 'When true (default), immediate=true filters to urgent-opted-in free caregivers; when false, returns all verified online caregivers nearby.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (value === 'true' || value === true ? true : value === 'false' || value === false ? false : value))
+  @IsBoolean()
+  urgentOnly?: boolean;
+
   @ApiPropertyOptional({ example: 1, default: 1, description: 'Page number' })
   @IsOptional()
   @Type(() => Number)
@@ -488,11 +508,16 @@ export class CaregiversService {
     }
     const cnic = decryptMaybe(profile.cnic, CNIC_KEY);
     const completedVisits = await this.completedVisitsCount(profile.id);
+    const maxAgeMinutes = await this.config.getNumber('caregiver.availableNowMaxFixAgeMinutes').catch(() => 10);
+    const locationActive = Boolean(
+      profile.locationUpdatedAt && Date.now() - profile.locationUpdatedAt.getTime() <= maxAgeMinutes * 60_000,
+    );
     return {
       ...profile,
       documents: await Promise.all(profile.documents.map((doc) => withFileUrl(this.storage, doc))),
       cnic: cnic ? maskValue(cnic, 4) : null,
       photoUrl: await this.photoUrlFor(profile.photoKey),
+      locationActive,
       availableNow: await this.isAvailableNow(profile),
       badge: resolveCaregiverBadge(profile.badgeOverride, {
         experienceYears: profile.experienceYears,
@@ -891,7 +916,7 @@ export class CaregiversService {
   async updateLocation(user: AuthUser, dto: UpdateLocationDto) {
     const profile = await this.prisma.caregiverProfile.findUnique({
       where: { userId: user.sub },
-      select: { id: true },
+      select: { id: true, acceptingImmediate: true },
     });
     if (!profile) {
       throw new NotFoundException('Caregiver profile not found');
@@ -900,7 +925,34 @@ export class CaregiversService {
       where: { id: profile.id },
       data: { currentLat: dto.lat, currentLng: dto.lng, locationUpdatedAt: new Date() },
     });
+    this.realtime?.emit({ roles: [UserRole.CUSTOMER] }, RealtimeEvents.caregiverPresence, {
+      caregiverId: profile.id,
+      online: true,
+      availableNow: profile.acceptingImmediate,
+      lat: dto.lat,
+      lng: dto.lng,
+    });
     return { ok: true as const };
+  }
+
+  private async withdrawPendingOffersForCaregiver(caregiverId: string): Promise<void> {
+    if (typeof this.prisma.careOffer?.findMany !== 'function') return;
+    const pending = await this.prisma.careOffer.findMany({
+      where: { caregiverId, status: 'PENDING' },
+      select: { id: true, requestId: true, request: { select: { customerId: true } } },
+    });
+    if (!pending || pending.length === 0) return;
+    await this.prisma.careOffer.updateMany({
+      where: { id: { in: pending.map((p) => p.id) }, status: 'PENDING' },
+      data: { status: 'WITHDRAWN' },
+    });
+    for (const offer of pending) {
+      this.realtime?.emit({ users: [offer.request.customerId] }, RealtimeEvents.careOfferUpsert, {
+        requestId: offer.requestId,
+        caregiverId,
+        withdrawn: true,
+      });
+    }
   }
 
   /** Hard off: clears the last-known GPS fix so location sharing is fully stopped server-side, not just paused on the client. */
@@ -912,10 +964,20 @@ export class CaregiversService {
     if (!profile) {
       throw new NotFoundException('Caregiver profile not found');
     }
+    const activeVisit = await this.prisma.visit.count({
+      where: { status: { in: ON_VISIT_STATUSES }, booking: { caregiverId: profile.id } },
+    });
+    if (activeVisit > 0) {
+      throw new BadRequestException('Complete your active visit and checkout before going offline');
+    }
     await this.prisma.caregiverProfile.update({
       where: { id: profile.id },
-      // No location means no ASAP requests either: switch "available now" off too.
-      data: { currentLat: null, currentLng: null, locationUpdatedAt: null, acceptingImmediate: false },
+      data: { currentLat: null, currentLng: null, locationUpdatedAt: null },
+    });
+    await this.withdrawPendingOffersForCaregiver(profile.id);
+    this.realtime?.emit({ roles: [UserRole.CUSTOMER] }, RealtimeEvents.caregiverPresence, {
+      caregiverId: profile.id,
+      availableNow: false,
     });
     return { ok: true as const };
   }
@@ -969,6 +1031,9 @@ export class CaregiversService {
       data: { acceptingImmediate: dto.available },
       select: { id: true, acceptingImmediate: true, locationUpdatedAt: true, verificationStatus: true },
     });
+    if (!dto.available) {
+      await this.withdrawPendingOffersForCaregiver(profile.id);
+    }
     await this.audit.log({
       actorId: user.sub,
       action: dto.available ? 'caregiver.available_now.on' : 'caregiver.available_now.off',
@@ -976,9 +1041,15 @@ export class CaregiversService {
       entityId: profile.id,
     });
     this.caregiverChanged(user.sub, 'availability_changed');
+    const availableNow = await this.isAvailableNow(updated);
+    this.realtime?.emit({ roles: [UserRole.CUSTOMER] }, RealtimeEvents.caregiverPresence, {
+      caregiverId: profile.id,
+      acceptingImmediate: updated.acceptingImmediate,
+      availableNow,
+    });
     return {
       acceptingImmediate: updated.acceptingImmediate,
-      availableNow: await this.isAvailableNow(updated),
+      availableNow,
       locationUpdatedAt: updated.locationUpdatedAt,
     };
   }
@@ -998,13 +1069,15 @@ export class CaregiversService {
     const lat = query.lat;
     const lng = query.lng;
     const now = new Date();
-    const [maxDistanceMeters, maxAgeMinutes, speedKmh, lockBeforeConfirmedMinutes] = await Promise.all([
+    const [defaultMaxDistanceMeters, maxAgeMinutes, speedKmh, lockBeforeConfirmedMinutes] = await Promise.all([
       this.config.getNumber('booking.immediateMaxDistanceMeters'),
       this.config.getNumber('caregiver.availableNowMaxFixAgeMinutes'),
       this.config.getNumber('booking.immediateAvgSpeedKmh'),
       this.config.getNumber('booking.immediateLockBeforeConfirmedMinutes'),
     ]);
-    const imminentWhere = imminentConfirmedVisitWhere(now, lockBeforeConfirmedMinutes);
+    const maxDistanceMeters = query.radiusMeters ?? defaultMaxDistanceMeters;
+    const urgentOnly = query.urgentOnly !== false;
+    const imminentWhere = urgentOnly ? imminentConfirmedVisitWhere(now, lockBeforeConfirmedMinutes) : null;
     // Cheap bounding box first so the DB narrows the candidates; the exact
     // great-circle distance is applied in memory below.
     const latDelta = maxDistanceMeters / 111_320;
@@ -1013,21 +1086,25 @@ export class CaregiversService {
       where: {
         verificationStatus: VerificationStatus.APPROVED,
         user: { status: 'ACTIVE' },
-        acceptingImmediate: true,
+        ...(urgentOnly ? { acceptingImmediate: true } : {}),
         locationUpdatedAt: { gte: new Date(now.getTime() - maxAgeMinutes * 60_000) },
         currentLat: { gte: lat - latDelta, lte: lat + latDelta },
         currentLng: { gte: lng - lngDelta, lte: lng + lngDelta },
         ...(query.specialty ? { specialty: query.specialty } : {}),
         ...(query.city ? { serviceArea: { path: ['cities'], array_contains: [query.city] } } : {}),
-        bookings: {
-          none: {
-            visits: {
-              some: imminentWhere
-                ? { OR: [{ status: { in: ON_VISIT_STATUSES } }, imminentWhere] }
-                : { status: { in: ON_VISIT_STATUSES } },
-            },
-          },
-        },
+        ...(urgentOnly
+          ? {
+              bookings: {
+                none: {
+                  visits: {
+                    some: imminentWhere
+                      ? { OR: [{ status: { in: ON_VISIT_STATUSES } }, imminentWhere] }
+                      : { status: { in: ON_VISIT_STATUSES } },
+                  },
+                },
+              },
+            }
+          : {}),
       },
       select: {
         id: true,
@@ -1035,6 +1112,7 @@ export class CaregiversService {
         ratePerVisit: true,
         minRatePerVisit: true,
         maxRatePerVisit: true,
+        acceptingImmediate: true,
         experienceYears: true,
         bio: true,
         ratingAverage: true,
@@ -1051,8 +1129,10 @@ export class CaregiversService {
     const metersPerMinute = (Math.max(speedKmh, 1) * 1000) / 60;
     const nearby = candidates
       .map(({ currentLat, currentLng, ...rest }) => {
-        const meters = Math.round(distanceMeters(lat, lng, Number(currentLat), Number(currentLng)));
-        return { ...rest, distanceMeters: meters, etaMinutes: Math.max(1, Math.ceil(meters / metersPerMinute)) };
+        const latNum = Number(currentLat);
+        const lngNum = Number(currentLng);
+        const meters = Math.round(distanceMeters(lat, lng, latNum, lngNum));
+        return { ...rest, lat: latNum, lng: lngNum, distanceMeters: meters, etaMinutes: Math.max(1, Math.ceil(meters / metersPerMinute)) };
       })
       .filter((c) => c.distanceMeters <= maxDistanceMeters)
       .sort((a, b) => a.distanceMeters - b.distanceMeters);
@@ -1060,7 +1140,7 @@ export class CaregiversService {
     const items = await Promise.all(
       page.map(async ({ photoKey, ...rest }) => ({
         ...rest,
-        availableNow: true,
+        availableNow: (rest as { acceptingImmediate?: boolean }).acceptingImmediate ?? true,
         photoUrl: await this.photoUrlFor(photoKey),
         badge: resolveCaregiverBadge(rest.badgeOverride, {
           experienceYears: rest.experienceYears,

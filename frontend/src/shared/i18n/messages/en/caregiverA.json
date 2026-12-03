@@ -1,12 +1,62 @@
 {
+  "activeNow": {
+    "title": "Active now",
+    "hint": "Slide to go active and sync live location.",
+    "live": "Active in app — live location updates automatically.",
+    "statusActive": "Active",
+    "statusOffline": "Offline",
+    "slideOn": "Slide to activate",
+    "slideOff": "Active · Slide to turn off",
+    "gpsBlocked": "Browser location was blocked — use your service city center below or allow location access.",
+    "useCityCenter": "Go online in {city}",
+    "activeVisitLock": "Complete your active visit and checkout before going offline.",
+    "activeVisitStayOnline": "Live visit in progress — offline locked until checkout finishes."
+  },
   "availableNow": {
     "title": "Available for emergency visits",
-    "hint": "Turn on to accept ASAP requests from nearby families.",
-    "live": "You're live — nearby families can book you for an immediate visit.",
-    "needLocation": "Turn on location sharing (More tab) so families can see you.",
-    "statusLive": "Live",
-    "statusPaused": "Not live",
-    "foregroundHint": "Keep this app open and on-screen to stay available — you go offline if it's closed or in the background."
+    "hint": "Off — scheduled visits stay active.",
+    "live": "On — receiving scheduled and emergency visits.",
+    "needLocation": "Live location updates automatically whenever you open the app.",
+    "statusLive": "On",
+    "statusPaused": "Off",
+    "foregroundHint": "Keep the app active so your live location stays fresh for urgent requests."
+  },
+  "onlinePill": {
+    "online": "Urgent visits: On",
+    "offline": "Urgent visits: Off",
+    "aria": "Toggle availability for urgent (ASAP) visits",
+    "goOffline": "Pause urgent"
+  },
+  "radar": {
+    "sectionTitle": "Requests near you",
+    "dispatchEyebrow": "LIVE DISPATCH · {specialty}",
+    "dispatchSubtitle": "{urgent, select, true {Urgent, scheduled & regular requests active} other {Scheduled & regular active · Enable urgent in header for ASAP}}",
+    "filterAll": "All",
+    "filterUrgent": "Urgent",
+    "filterScheduled": "Scheduled",
+    "filterRegular": "Regular",
+    "listeningHint": "You're online — scheduled, regular, and urgent patient requests appear here and on the map.",
+    "offlineHint": "Slide Active now to go online and see live patient requests on your map.",
+    "urgentBadge": "Urgent · Now",
+    "scheduledBadge": "Scheduled · {date} · {window}",
+    "regularBadge": "Regular · {count} visits · {window}",
+    "directPinLabel": "Direct request · {amount}",
+    "youOnlinePin": "You (Online)",
+    "mapEmptyHint": "Live request pins appear on this map as soon as nearby families send requests.",
+    "customerOffer": "Patient offer",
+    "acceptAt": "Accept {amount}",
+    "counterOffer": "Counter-offer",
+    "hideCounter": "Hide counter",
+    "yourOfferLabel": "Your offer (PKR)",
+    "notePlaceholder": "Optional quick note (e.g. Leaving now, on bike)",
+    "sendOffer": "Send offer",
+    "bracketHint": "Keep your offer between {min} and {max}.",
+    "offerSentToast": "Offer sent to customer!",
+    "waitingCustomer": "Offer sent ({amount}) — waiting for customer decision",
+    "withdraw": "Withdraw",
+    "withdrawnToast": "Offer withdrawn",
+    "floatingAlert": "{count} urgent request(s) in your radar right now",
+    "openRadar": "Open radar"
   },
   "login": {
     "product": "Caregiver",
@@ -176,6 +226,20 @@
         "title": "New booking request",
         "body": "{count, plural, one {1 visit} other {# visits}}. Respond before the request expires.",
         "bodyNoCount": "Respond before the request expires."
+      },
+      "careRequestNew": {
+        "title": "New live care request",
+        "body": "A family near you posted a live care request. Review and send your offer.",
+        "bodyDetailed": "Offered fee {amount} · about {min} min away. Tap to accept or counter-offer."
+      },
+      "careRequestWon": {
+        "title": "Offer accepted!",
+        "body": "The family accepted your offer. Open the visit to view details and schedule.",
+        "bodyWithRate": "Confirmed at {amount} per visit. Open visit details to get ready."
+      },
+      "careRequestClosed": {
+        "title": "Care request closed",
+        "body": "This live care request is no longer open."
       },
       "bookingCancelled": {
         "title": "Booking cancelled",

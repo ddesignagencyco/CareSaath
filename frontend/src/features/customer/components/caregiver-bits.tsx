@@ -138,8 +138,16 @@ export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQu
         </div>
         <div className="flex items-center gap-1.5 text-end">
           <div>
-            <p className="tabular text-lg font-extrabold text-ink-900">{formatMoney(c.ratePerVisit)}</p>
-            <p className="text-[11px] text-ink-500">{t("perVisit")}</p>
+            {c.onActiveVisit ? (
+              <span className="inline-flex items-center rounded-full bg-warning-100 px-2.5 py-1 text-[11px] font-bold text-warning-800">
+                {t("bookingDisabledOnVisit")}
+              </span>
+            ) : (
+              <>
+                <p className="tabular text-lg font-extrabold text-ink-900">{formatMoney(c.ratePerVisit)}</p>
+                <p className="text-[11px] text-ink-500">{t("perVisit")}</p>
+              </>
+            )}
           </div>
           <ChevronRight className="rtl:-scale-x-100 size-4 text-ink-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-600" />
         </div>

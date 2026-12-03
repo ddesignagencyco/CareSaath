@@ -174,14 +174,31 @@ describe('CaregiversService', () => {
     expect(prisma.caregiverDocument.delete).not.toHaveBeenCalled();
   });
 
-  it('clears the live GPS fix to stop sharing location entirely', async () => {
+  it('clears the live GPS fix to stop sharing location and withdraws pending urgent offers', async () => {
     prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg-1' });
+    prisma.visit.count.mockResolvedValue(0);
     prisma.caregiverProfile.update.mockResolvedValue({});
+    prisma.careOffer.findMany.mockResolvedValue([
+      { id: 'off-1', requestId: 'req-1', request: { customerId: 'cust-1' } },
+    ]);
     await expect(service.stopSharingLocation(user)).resolves.toEqual({ ok: true });
     expect(prisma.caregiverProfile.update).toHaveBeenCalledWith({
       where: { id: 'cg-1' },
-      data: { currentLat: null, currentLng: null, locationUpdatedAt: null, acceptingImmediate: false },
+      data: { currentLat: null, currentLng: null, locationUpdatedAt: null },
     });
+    expect(prisma.careOffer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: { in: ['off-1'] }, status: 'PENDING' },
+        data: { status: 'WITHDRAWN' },
+      }),
+    );
+  });
+
+  it('refuses going offline while the caregiver has a live active visit', async () => {
+    prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg-1' });
+    prisma.visit.count.mockResolvedValue(1);
+    await expect(service.stopSharingLocation(user)).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.caregiverProfile.update).not.toHaveBeenCalled();
   });
 
   it('lists the caller\'s own strikes, most recent first', async () => {

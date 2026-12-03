@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Bell, CalendarCheck2, CircleUserRound, Home, LogOut, MapPin, MessagesSquare, PanelLeftClose, PanelLeftOpen, Scale, Search, Siren, Users, Wallet } from "lucide-react";
+import { Bell, CalendarCheck2, CircleUserRound, Home, LogOut, MapPin, MessagesSquare, PanelLeftClose, PanelLeftOpen, Scale, Search, Users, Wallet } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -30,7 +30,6 @@ import { NotificationBell } from "@shared/ui/notification-bell";
 /** Message key under customerA.shell. */
 type NavLabel =
   | "nav.home"
-  | "nav.emergency"
   | "nav.findCare"
   | "nav.bookings"
   | "nav.account"
@@ -53,13 +52,12 @@ const NAV: NavItem[] = [
   { href: "/customer/caregivers", label: "nav.findCare", icon: Search },
   { href: "/customer/bookings", label: "nav.bookings", icon: CalendarCheck2 },
   { href: "/customer/account", label: "nav.account", icon: CircleUserRound },
-  { href: "/customer/emergency", label: "nav.emergency", icon: Siren },
 ];
 
 /** Desktop sidebar sections; on phones the family/account pages live under the Account tab. */
 const SIDEBAR_GROUPS: { label?: "groups.care" | "groups.family" | "groups.account"; items: NavItem[] }[] = [
   { items: [NAV[0], { href: "/customer/messages", label: "items.messages", icon: MessagesSquare }] },
-  { label: "groups.care", items: [NAV[4], NAV[1], NAV[2]] },
+  { label: "groups.care", items: [NAV[1], NAV[2]] },
   {
     label: "groups.family",
     items: [

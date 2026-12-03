@@ -164,13 +164,25 @@ export default function CaregiverProfilePage() {
                   {t("rateRange", { min: formatMoney(p.minRatePerVisit), max: formatMoney(p.maxRatePerVisit) })}
                 </p>
               )}
-              <p className="mt-3.5 text-sm leading-relaxed text-ink-600">{t("bookHint", { name: p.user.fullName.split(" ")[0] })}</p>
-              <Link
-                href={bookHref}
-                className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-brand-600 font-semibold text-white shadow-card transition-colors hover:bg-brand-700"
-              >
-                <CalendarCheck2 className="size-4" /> {t("bookVisit")}
-              </Link>
+              <p className="mt-3.5 text-sm leading-relaxed text-ink-600">
+                {p.onActiveVisit ? t("onActiveVisitNotice") : t("bookHint", { name: p.user.fullName.split(" ")[0] })}
+              </p>
+              {p.onActiveVisit ? (
+                <button
+                  type="button"
+                  disabled
+                  className="mt-4 inline-flex h-12 w-full cursor-not-allowed items-center justify-center gap-2 rounded-full bg-ink-200 font-semibold text-ink-500"
+                >
+                  <CalendarCheck2 className="size-4" /> {t("bookDisabledOnVisit")}
+                </button>
+              ) : (
+                <Link
+                  href={bookHref}
+                  className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-brand-600 font-semibold text-white shadow-card transition-colors hover:bg-brand-700"
+                >
+                  <CalendarCheck2 className="size-4" /> {t("bookVisit")}
+                </Link>
+              )}
             </Card>
             <Card>
               <CardHeader title={t("safeTitle")} />
@@ -231,12 +243,22 @@ export default function CaregiverProfilePage() {
 
       {p && (
         <div className="fixed inset-x-0 bottom-[calc(64px+env(safe-area-inset-bottom))] z-20 border-t border-ink-100 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
-          <Link
-            href={bookHref}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-brand-600 font-semibold text-white shadow-card"
-          >
-            <CalendarCheck2 className="size-4" /> {t("bookMobile", { name: p.user.fullName.split(" ")[0], price: formatMoney(p.ratePerVisit) })}
-          </Link>
+          {p.onActiveVisit ? (
+            <button
+              type="button"
+              disabled
+              className="flex h-12 w-full cursor-not-allowed items-center justify-center gap-2 rounded-lg bg-ink-200 font-semibold text-ink-500"
+            >
+              <CalendarCheck2 className="size-4" /> {t("bookDisabledOnVisit")}
+            </button>
+          ) : (
+            <Link
+              href={bookHref}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-brand-600 font-semibold text-white shadow-card"
+            >
+              <CalendarCheck2 className="size-4" /> {t("bookMobile", { name: p.user.fullName.split(" ")[0], price: formatMoney(p.ratePerVisit) })}
+            </Link>
+          )}
         </div>
       )}
     </div>

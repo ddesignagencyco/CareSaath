@@ -16,15 +16,8 @@ import { useFmt } from "@shared/i18n/use-fmt";
 import { notificationsApi } from "@/features/caregiver/lib/api/caregiver";
 import { keys } from "@/features/caregiver/lib/api/keys";
 import { getSeenAt, markSeen, useDescribe, type NotificationView } from "@/features/caregiver/lib/notifications";
+import { NotificationToneBadge } from "@shared/ui/notification-tone-badge";
 import type { AppNotification } from "@shared/caregiver-types";
-
-const DOT = {
-  brand: "bg-brand-500",
-  accent: "bg-accent-500",
-  danger: "bg-danger-600",
-  success: "bg-success-600",
-  neutral: "bg-ink-300",
-};
 
 type NotificationRow = {
   raw: AppNotification;
@@ -71,7 +64,7 @@ export default function NotificationsPage() {
         const { view: v, isNew } = row.original;
         return (
           <div className="flex items-start gap-3">
-            <span className={clsx("mt-1.5 size-2.5 shrink-0 rounded-full", DOT[v.tone], !isNew && "opacity-40")} aria-hidden />
+            <NotificationToneBadge tone={v.tone} unread={isNew} />
             <div className="min-w-0">
               <p className={clsx("text-sm", isNew ? "font-bold text-ink-900" : "font-semibold text-ink-700")}>{v.title}</p>
               {v.body && <p className="mt-0.5 text-xs text-ink-500 sm:text-sm">{v.body}</p>}

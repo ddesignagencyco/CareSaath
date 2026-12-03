@@ -48,6 +48,9 @@ describe("useDescribe (en)", () => {
     ["safety_incident.updated", { status: "IN_REVIEW" }, { title: "Safety report updated", body: "Status: in review.", href: "/caregiver/reports" }],
     ["safety_incident.updated", { status: "ESCALATED" }, { body: "Status: escalated." }],
     ["safety_incident.updated", {}, { body: "Status: ." }],
+    ["care_request.new", { offeredRate: 150000, etaMinutes: 6 }, { title: "New live care request", body: `Offered fee ${formatMoney(150000)} · about 6 min away. Tap to accept or counter-offer.`, href: "/caregiver/requests", tone: "accent" }],
+    ["care_request.won", { visitId: "v-11", agreedRate: 180000 }, { title: "Offer accepted!", body: `Confirmed at ${formatMoney(180000)} per visit. Open visit details to get ready.`, href: "/caregiver/visits/v-11", tone: "success" }],
+    ["care_request.closed", {}, { title: "Care request closed", href: "/caregiver/requests", tone: "neutral" }],
     ["some.new_event", { x: 1 }, { title: "some new event", body: "", href: null, tone: "neutral" }],
   ])("%s %j", (event, payload, expected) => {
     const [view] = describeAll("en", [n(event, payload)]);

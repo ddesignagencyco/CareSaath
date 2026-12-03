@@ -21,6 +21,7 @@ import { useFmt } from "@shared/i18n/use-fmt";
 import { useLabels } from "@shared/i18n/use-labels";
 import type { CaregiverBookingListItem } from "@shared/caregiver-types";
 import { RespondCountdown } from "@shared/ui/respond-countdown";
+import { CaregiverLiveRadarPanel } from "@/features/caregiver/components/live-radar-panel";
 import { bookingsApi, profileApi, visitsApi } from "@/features/caregiver/lib/api/caregiver";
 import { keys } from "@/features/caregiver/lib/api/keys";
 import { useNow } from "@shared/hooks/use-now";
@@ -113,7 +114,8 @@ function RequestCard({ booking, commissionPct, priorVisits }: { booking: Caregiv
   const recurring = booking.type === "RECURRING" && booking.recurrenceRule;
 
   return (
-    <Card className="flex h-full flex-col overflow-hidden">
+    <div id={`radar-req-${booking.id}`}>
+      <Card className="flex h-full flex-col overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 bg-accent-50/50 px-5 py-3">
         <RespondCountdown respondBy={booking.respondBy} />
         <span className="text-xs text-ink-500">{t("requested", { time: f.relativeTime(booking.createdAt) })}</span>
@@ -201,6 +203,7 @@ function RequestCard({ booking, commissionPct, priorVisits }: { booking: Caregiv
       </div>
       {declining && <DeclineDialog booking={booking} onClose={() => setDeclining(false)} />}
     </Card>
+    </div>
   );
 }
 
@@ -270,6 +273,13 @@ export default function RequestsPage() {
   return (
     <>
       <PageHeader title={t("title")} description={t("description")} />
+      <div className="mb-6">
+        <CaregiverLiveRadarPanel
+          enabled={Boolean(profile.data?.locationActive)}
+          directRequests={items}
+          showOfflinePrompt
+        />
+      </div>
       <div className="mb-4">
         <FilterTabs
           value={tab}

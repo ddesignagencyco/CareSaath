@@ -146,8 +146,26 @@ export function useDescribe(): (n: AppNotification) => NotificationView {
         }
         case "medical_order.created":
           return { title: t("medicalOrder.title"), body: t("medicalOrder.body"), href: visit, tone: "brand" };
+        case "care_offer.received":
+          return {
+            title: t("careOfferReceived.title"),
+            body:
+              typeof p.caregiverName === "string" && typeof p.offeredRate === "number"
+                ? t("careOfferReceived.bodyDetailed", {
+                    name: p.caregiverName,
+                    amount: formatMoney(p.offeredRate),
+                  })
+                : n.body?.trim() || t("careOfferReceived.body"),
+            href: "/customer",
+            tone: "accent",
+          };
         default:
-          return { title: n.event.replace(/[._]/g, " "), body: "", href: null, tone: "neutral" };
+          return {
+            title: n.title?.trim() || n.event.replace(/[._]/g, " "),
+            body: n.body?.trim() ?? "",
+            href: null,
+            tone: "neutral",
+          };
       }
     },
     [t, L],

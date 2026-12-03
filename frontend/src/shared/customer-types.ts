@@ -5,6 +5,7 @@
  */
 import type { Booking, CaregiverVisitDetail, PaymentMethod, PaymentStatus, PatientRelation, Visit } from "./caregiver-types";
 import type { CaregiverBadge, LicenseBody, PayoutStatus, Specialty } from "./types";
+import type { BookingType } from "./caregiver-types";
 
 /* ---- Public caregiver directory (GET /caregivers, @Public) -------------- */
 
@@ -37,6 +38,8 @@ export interface NearbyCaregiver extends CaregiverSearchItem {
   /** Rough minutes to reach the customer at an average speed. */
   etaMinutes: number;
   availableNow: boolean;
+  lat?: number;
+  lng?: number;
 }
 
 export interface BusySlot {
@@ -122,7 +125,17 @@ export interface CustomerBookingGuard {
   blockedByLiveVisit: boolean;
   liveVisitId: string | null;
   liveBookingId: string | null;
+  openCareRequest?: { id: string; specialty: Specialty; offeredRate: number; expiresAt: string } | null;
   blockingBooking: BlockingBookingSummary | null;
+  regularPlan?: {
+    id: string;
+    serviceType: Specialty;
+    caregiverName: string | null;
+    startDate: string;
+    endDate: string;
+    timeWindowStart: string;
+    timeWindowEnd: string;
+  } | null;
 }
 
 /** GET /customer/bookings item: booking + visits only. */
@@ -211,4 +224,93 @@ export interface ReviewInput {
   /** 1–5 */
   rating: number;
   comment?: string;
+}
+
+/* ---- Live Urgent Care Requests & Offer Bidding ------------------------- */
+
+export interface CreateCareRequestInput {
+  patientId: string;
+  addressId: string;
+  specialty: Specialty;
+  offeredRate: number;
+  isUrgent?: boolean;
+  bookingType?: BookingType;
+  startDate?: string;
+  endDate?: string;
+  timeWindowStart?: string;
+  timeWindowEnd?: string;
+  recurrenceDays?: number[];
+  notes?: string;
+}
+
+export interface CareOfferItem {
+  id: string;
+  caregiverId: string;
+  offeredRate: number;
+  etaMinutes: number;
+  distanceMeters: number;
+  note: string | null;
+  status: "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "WITHDRAWN";
+  expiresAt: string;
+  createdAt: string;
+  caregiver: {
+    id: string;
+    fullName: string;
+    specialty: Specialty;
+    experienceYears: number | null;
+    ratingAverage: string;
+    ratingCount: number;
+    photoUrl: string | null;
+    badge?: CaregiverBadge;
+  };
+}
+
+export interface CareRequestDetail {
+  id: string;
+  customerId: string;
+  patientId: string;
+  addressId: string;
+  specialty: Specialty;
+  offeredRate: number;
+  isUrgent: boolean;
+  bookingType: BookingType;
+  startDate: string | null;
+  endDate: string | null;
+  timeWindowStart: string | null;
+  timeWindowEnd: string | null;
+  recurrenceDays: number[];
+  visitCount: number;
+  notes: string | null;
+  lat: number;
+  lng: number;
+  city: string;
+  currentRadiusMeters: number;
+  maxRadiusMeters: number;
+  status: "OPEN" | "ACCEPTED" | "CANCELLED" | "EXPIRED";
+  acceptedOfferId: string | null;
+  bookingId: string | null;
+  expiresAt: string;
+  createdAt: string;
+  patient: { id: string; name: string } | null;
+  address: { id: string; label: string | null; addressLine: string; city: string } | null;
+  offers: CareOfferItem[];
+  onlineNotifiedCount?: number;
+}
+
+export interface AcceptCareOfferResult {
+  requestId: string;
+  offerId: string;
+  bookingId: string;
+  visitId: string;
+  agreedRate: number;
+}
+
+export interface CareFeeGuide {
+  specialty: Specialty;
+  minRate: number;
+  maxRate: number;
+  suggestedRate: number;
+  presets: number[];
+  caregiverCount: number;
+  rateBands?: Array<{ min: number; max: number }>;
 }

@@ -55,6 +55,8 @@ export function createPrismaMock() {
     callLog: model(),
     pushSubscription: model(),
     deviceToken: model(),
+    careRequest: model(),
+    careOffer: model(),
     // $transaction supports both array form and callback form.
     $transaction: vi.fn(),
     // Raw helpers (advisory locks etc.) are no-ops in unit tests.

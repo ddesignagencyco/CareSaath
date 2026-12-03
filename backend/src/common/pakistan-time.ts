@@ -1,6 +1,33 @@
-import { Prisma, VisitStatus } from '../generated/prisma/client.js';
+import { BookingType, Prisma, VisitStatus } from '../generated/prisma/client.js';
 
 const PKT_OFFSET_MS = 5 * 60 * 60 * 1000;
+
+export function toDateOnlyUtc(value: string): Date {
+  return new Date(`${value}T00:00:00.000Z`);
+}
+
+/** Expand a SINGLE or RECURRING booking window into UTC-midnight calendar dates (1=Mon..7=Sun). */
+export function expandScheduleOccurrences(
+  startDate: Date,
+  endDate: Date,
+  type: BookingType,
+  weekdays: number[],
+): Date[] {
+  const dates: Date[] = [];
+  if (type === BookingType.SINGLE) {
+    dates.push(startDate);
+    return dates;
+  }
+  const cursor = new Date(startDate);
+  while (cursor <= endDate) {
+    const isoDay = cursor.getUTCDay() === 0 ? 7 : cursor.getUTCDay();
+    if (weekdays.includes(isoDay)) {
+      dates.push(new Date(cursor));
+    }
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return dates;
+}
 
 /** Calendar date in Pakistan (UTC+5) normalized to UTC midnight. */
 export function todayInPakistan(now = new Date()): Date {
@@ -15,6 +42,24 @@ export function pakistanDateAndHhmm(now = new Date()): { date: Date; hhmm: strin
   return {
     date: new Date(`${iso.slice(0, 10)}T00:00:00.000Z`),
     hhmm: iso.slice(11, 16),
+  };
+}
+
+/** Build a guaranteed non-inverted HH:mm slot on today's Pakistan calendar date. */
+export function currentPakistanSlot(
+  now = new Date(),
+  durationMinutes = 120,
+): { date: Date; timeWindowStart: string; timeWindowEnd: string } {
+  const { date, hhmm } = pakistanDateAndHhmm(now);
+  const [h, m] = hhmm.split(':').map(Number);
+  const startTotal = Math.min((h ?? 0) * 60 + (m ?? 0), 23 * 60 + 29);
+  const endTotal = Math.min(startTotal + durationMinutes, 23 * 60 + 59);
+  const fmt = (mins: number) =>
+    `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+  return {
+    date,
+    timeWindowStart: fmt(startTotal),
+    timeWindowEnd: fmt(endTotal),
   };
 }
 

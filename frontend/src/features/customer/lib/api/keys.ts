@@ -9,4 +9,5 @@ export const keys = {
   payments: ["c-payments"] as const,
   disputes: ["c-disputes"] as const,
   notifications: ["c-notifications"] as const,
+  careRequest: ["c-care-request"] as const,
 };

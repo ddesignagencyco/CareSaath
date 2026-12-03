@@ -17,7 +17,41 @@
     "noAddressText": "Emergency care finds caregivers near one of your saved addresses (home, office…).",
     "addAddress": "Add an address",
     "distanceEta": "{km} km · ~{min} min away",
-    "bookNow": "Book now"
+    "bookNow": "Book now",
+    "youPin": "Your address",
+    "onlineCount": "{count} online nearby",
+    "radiusKm": "{km} km radar",
+    "radiusGlobal": "Global city radar",
+    "expandingHint": "Expanding radar automatically: currently reaching {radius}.",
+    "broadcastCardTitle": "Request an available caregiver now",
+    "broadcastCardHint": "Offer a visit fee and receive direct accepts or counter-offers from nearby verified caregivers.",
+    "patientLabel": "Who needs care?",
+    "needSpecialtyLabel": "Select specialist needed",
+    "offerFareLabel": "Your offered fee (PKR)",
+    "offerFareHint": "Enter your offered visit fee. You can boost it while waiting.",
+    "dynamicFeeHint": "Market range for this specialty: {min} – {max}. You can boost while waiting.",
+    "minFeeError": "Offered fee cannot be less than {min}.",
+    "budgetMatchDirect": "{direct, plural, one {# verified specialist matches directly} other {# verified specialists match directly}}{counter, plural, =0 {} other { (+ # may counter-offer)}}.",
+    "budgetMatchCounter": "{counter, plural, one {# nearby specialist may send a higher counter-offer} other {# nearby specialists may send higher counter-offers}} at this rate.",
+    "budgetMatchLow": "Offered rate is below local specialists' minimums — increase your offer to reach more caregivers.",
+    "notesLabel": "Symptoms or care instructions (optional)",
+    "notesPlaceholder": "Briefly describe what's needed (e.g. fever check, IV drip, wound dressing)...",
+    "broadcastBtn": "Broadcast urgent request",
+    "broadcastStarted": "Urgent request sent to nearby online caregivers!",
+    "activeBroadcastTitle": "Searching for {specialty}",
+    "yourOfferedFare": "Your offered fee",
+    "fareBoosted": "Offered fee boosted!",
+    "cancelBroadcast": "Cancel request",
+    "broadcastCancelled": "Broadcast request cancelled",
+    "incomingOffers": "Caregiver offers ({count})",
+    "waitingOffers": "Waiting for nearby caregivers to accept or counter-offer…",
+    "matchedFare": "Matches your offer",
+    "counterFare": "Counter-offer",
+    "acceptOffer": "Accept & book",
+    "offerAcceptedToast": "Caregiver confirmed! Opening your booking…",
+    "noPatientText": "Add a patient profile before sending an urgent broadcast.",
+    "addPatient": "Add patient",
+    "directNearbyHeading": "Or book a nearby online caregiver directly"
   },
   "login": {
     "product": "Home care",
@@ -125,6 +159,41 @@
       "cta": "Add patient"
     },
     "servicesTitle": "What care do you need?",
+    "unifiedHint": "Choose specialty, timing, location, and your offered fee — nearby verified caregivers see your request live on the map.",
+    "urgentToggleTitle": "Need an urgent visit right now?",
+    "urgentToggleHint": "On = right now · Off = choose a date, time, or regular weekly plan.",
+    "visitPlanLabel": "Visit schedule",
+    "singleVisit": "One visit",
+    "regularPlan": "Regular plan",
+    "startDateLabel": "Date",
+    "startDateRangeLabel": "Start date",
+    "endDateLabel": "End date",
+    "fromLabel": "From",
+    "toLabel": "To",
+    "repeatDaysLabel": "Repeat on days",
+    "plannedVisitsSummary": "{count, plural, one {# visit} other {# visits}} · Estimated total {total} ({perVisit}/visit)",
+    "scheduleErrorFuture": "Pick a valid future date and time window.",
+    "scheduleErrorDays": "Pick at least one weekday and end date for a regular plan.",
+    "sendRequestBtn": "Send live request",
+    "scheduleBadgeUrgent": "Urgent · Right now",
+    "scheduleBadgeScheduled": "Scheduled · {date} · {window}",
+    "scheduleBadgeRegular": "Regular plan · {count} visits · {window}",
+    "newLiveRequest": "New live request",
+    "heroRespondedTitle": "{count, plural, =0 {Reaching caregivers for {patient}} one {1 caregiver ready to visit {patient}} other {# caregivers ready to visit {patient}}}",
+    "heroRequestLabel": "LIVE REQUEST · {specialty}",
+    "stepSent": "Sent",
+    "stepMatched": "Radius",
+    "stepOffers": "Offers",
+    "stepConfirm": "Confirm",
+    "stepOnWay": "On the way",
+    "offersTitle": "Offers received",
+    "sortedBestMatch": "Sorted by best match",
+    "bestMatchTag": "Best match",
+    "arrivesInEta": "Arrives in ~{min} min",
+    "awayKm": "{km} km away",
+    "activeVisitEyebrow": "Active visit",
+    "openVisit": "Open visit",
+    "orPickSpecific": "Or browse specific caregivers →",
     "services": {
       "NURSING": "Injections, IV, wound care",
       "PHYSIOTHERAPY": "Rehab and mobility",
@@ -175,6 +244,8 @@
     "notAvailable": "Not available",
     "bookHint": "Choose the patient, address and time. {name} will confirm your request.",
     "bookVisit": "Book a visit",
+    "bookDisabledOnVisit": "Currently on a visit — booking paused",
+    "onActiveVisitNotice": "This caregiver is currently attending another patient and cannot take a new booking until their visit is completed.",
     "bookMobile": "Book {name} · {price}/visit",
     "availableNow": "Available now",
     "onActiveVisit": "On an active visit",
@@ -293,7 +364,9 @@
       "confirmTitle": "Cancel existing booking and book?",
       "confirmBody": "CareSaath allows 1 open booking at a time. Continuing will cancel your existing booking with {caregiver} ({date}, {window}) and send this new request.",
       "confirmRecurringNote": " This is a recurring plan, so all remaining visits in that booking will be cancelled.",
-      "confirmAction": "Cancel existing & continue"
+      "confirmAction": "Cancel existing & continue",
+      "openBroadcastNotice": "You currently have a live urgent caregiver broadcast open.",
+      "regularCoexistNotice": "Your regular plan with {caregiver} ({window}) stays active — just choose a time that doesn't overlap its scheduled visits."
     }
   },
   "bits": {
@@ -302,7 +375,8 @@
     "verified": "Verified",
     "experience": "{n} years experience",
     "perVisit": "per visit",
-    "onActiveVisit": "On visit"
+    "onActiveVisit": "On visit",
+    "bookingDisabledOnVisit": "Busy — On visit"
   },
   "notifications": {
     "title": "Notifications",
@@ -385,6 +459,11 @@
       "medicalOrder": {
         "title": "Doctor's orders ready",
         "body": "Your doctor recorded a diagnosis and prescription for this visit."
+      },
+      "careOfferReceived": {
+        "title": "New caregiver offer received",
+        "body": "A verified caregiver responded to your request. Review and accept their offer.",
+        "bodyDetailed": "{name} offered {amount} per visit. Tap to review and confirm."
       }
     }
   }

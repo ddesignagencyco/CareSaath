@@ -10,4 +10,5 @@ export const keys = {
   safety: ["cg-safety-reports"] as const,
   disputes: ["cg-disputes"] as const,
   notifications: ["cg-notifications"] as const,
+  radar: ["cg-radar"] as const,
 };

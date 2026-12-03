@@ -10,6 +10,7 @@ import type {
   CaregiverPaymentRow,
   CaregiverPayoutRequest,
   CaregiverProfileRow,
+  CaregiverRadarResponse,
   CaregiverVisitDetail,
   CreateMedicalOrderInput,
   MedicalOrder,
@@ -72,9 +73,22 @@ export const profileApi = {
   photoUrl: () => (http.get<{ url: string }>("/caregiver/photo/url")),
   /** PATCH /caregiver/location — share live location so nearby families can book an immediate visit. */
   updateLocation: (lat: number, lng: number) => (http.patch<void>("/caregiver/location", { lat, lng })),
+  /** DELETE /caregiver/location — clear last-known GPS fix when going offline. */
+  stopLocation: () => (http.delete<{ ok: true }>("/caregiver/location")),
   /** PUT /caregiver/available-now — opt in/out of immediate (ASAP/emergency) requests. */
   setAvailableNow: (available: boolean) =>
     http.put<{ acceptingImmediate: boolean; availableNow: boolean; locationUpdatedAt: string | null }>("/caregiver/available-now", { available }),
+};
+
+export const radarApi = {
+  /** GET /caregiver/care-requests/radar */
+  radar: () => http.get<CaregiverRadarResponse>("/caregiver/care-requests/radar"),
+  /** POST /caregiver/care-requests/:id/offers */
+  submitOffer: (requestId: string, dto: { offeredRate?: number; note?: string }) =>
+    http.post<unknown>(`/caregiver/care-requests/${requestId}/offers`, dto),
+  /** DELETE /caregiver/care-requests/:id/offers/mine */
+  withdrawOffer: (requestId: string) =>
+    http.delete<{ ok: true }>(`/caregiver/care-requests/${requestId}/offers/mine`),
 };
 
 export const bookingsApi = {

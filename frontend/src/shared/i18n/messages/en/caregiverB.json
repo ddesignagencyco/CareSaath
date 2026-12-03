@@ -124,7 +124,7 @@
     "checkedOutToast": "Checked out. Now write the visit note.",
     "readyTitle": "Ready to go?",
     "readyDesc": "Starting travel tells the family you're on the way.",
-    "earlyWarning": "This visit starts later. Only start travel when you're actually leaving.",
+    "earlyWarning": "Scheduled visit — you can start travel from {time} (30 minutes before start).",
     "directions": "Directions",
     "startTravel": "Start travel",
     "inProgress": "Visit in progress",

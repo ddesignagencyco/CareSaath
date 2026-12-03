@@ -633,7 +633,12 @@ export class BookingsService {
           ? tx
           : this.prisma;
 
-      const state = await this.loadCustomerBlockingState(db, user.sub);
+      const state = await this.loadCustomerBlockingState(db, user.sub, {
+        type: dto.type ?? BookingType.SINGLE,
+        occurrences,
+        timeWindowStart: dto.timeWindowStart,
+        timeWindowEnd: dto.timeWindowEnd,
+      });
       if (state.hasUnpaidPayment) {
         throw new ConflictException({
           message: 'You have an unpaid visit balance. Complete payment before booking again.',
@@ -649,7 +654,34 @@ export class BookingsService {
           details: { visitId: state.liveVisitId },
         });
       }
+      if (state.openCareRequest) {
+        throw new ConflictException({
+          message:
+            'You already have an active live caregiver broadcast open. Wait for offers or cancel it before creating a direct booking.',
+          code: 'OPEN_CARE_REQUEST_EXISTS',
+          details: { careRequestId: state.openCareRequest.id },
+        });
+      }
+      if (state.overlappingCustomerVisit) {
+        throw new ConflictException({
+          message:
+            'You already have a scheduled visit in your active plan during that date and time window.',
+          code: 'CUSTOMER_SCHEDULE_OVERLAP',
+          details: { visitId: state.overlappingCustomerVisit.id },
+        });
+      }
       await this.assertUnderSameCaregiverCooldown(db, user.sub, caregiver.id);
+      if (!dto.isImmediate && typeof (db.visit as { findFirst?: unknown } | undefined)?.findFirst === 'function') {
+        const cgActive = await db.visit.findFirst({
+          where: { status: { in: ACTIVE_VISIT_STATUSES }, booking: { caregiverId: caregiver.id } },
+          select: { id: true },
+        });
+        if (cgActive) {
+          throw new ConflictException(
+            'This caregiver is currently on an active visit and cannot take a new booking right now',
+          );
+        }
+      }
 
       let replaced: typeof state.existingRaw = null;
       if (state.existingRaw) {
@@ -795,8 +827,15 @@ export class BookingsService {
       booking: PrismaService['booking'];
       visit: PrismaService['visit'];
       payment?: PrismaService['payment'];
+      careRequest?: PrismaService['careRequest'];
     },
     customerId: string,
+    candidate?: {
+      type?: BookingType;
+      occurrences?: Date[];
+      timeWindowStart?: string;
+      timeWindowEnd?: string;
+    },
   ) {
     const unpaidPayment = db.payment?.findFirst
       ? await db.payment.findFirst({
@@ -819,11 +858,34 @@ export class BookingsService {
       select: { id: true, bookingId: true, status: true },
     });
 
+    const openCareRequest =
+      typeof db.careRequest?.findFirst === 'function'
+        ? await db.careRequest.findFirst({
+            where: {
+              customerId,
+              status: 'OPEN',
+              expiresAt: { gt: new Date() },
+            },
+            select: { id: true, specialty: true, offeredRate: true, expiresAt: true },
+          })
+        : null;
+
+    const allowRegularCoexistence = candidate?.type !== BookingType.RECURRING;
+    const blockingBookingWhere: Prisma.BookingWhereInput = allowRegularCoexistence
+      ? {
+          customerId,
+          OR: [
+            { status: BookingStatus.REQUESTED },
+            { ...ACTIVE_BOOKING_WHERE, type: { not: BookingType.RECURRING } },
+          ],
+        }
+      : {
+          customerId,
+          OR: [{ status: BookingStatus.REQUESTED }, ACTIVE_BOOKING_WHERE],
+        };
+
     const existingRaw = await db.booking.findFirst({
-      where: {
-        customerId,
-        OR: [{ status: BookingStatus.REQUESTED }, ACTIVE_BOOKING_WHERE],
-      },
+      where: blockingBookingWhere,
       orderBy: { createdAt: 'desc' },
       select: {
         id: true,
@@ -842,6 +904,49 @@ export class BookingsService {
         visits: { select: { id: true, status: true } },
       },
     });
+
+    const regularPlanRaw = allowRegularCoexistence
+      ? await db.booking.findFirst({
+          where: {
+            customerId,
+            type: BookingType.RECURRING,
+            ...ACTIVE_BOOKING_WHERE,
+          },
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            serviceType: true,
+            startDate: true,
+            endDate: true,
+            timeWindowStart: true,
+            timeWindowEnd: true,
+            caregiver: { select: { user: { select: { fullName: true } } } },
+          },
+        })
+      : null;
+
+    let overlappingCustomerVisit: { id: string } | null = null;
+    if (
+      candidate?.occurrences &&
+      candidate.occurrences.length > 0 &&
+      candidate.timeWindowStart &&
+      candidate.timeWindowEnd &&
+      existingRaw === null
+    ) {
+      overlappingCustomerVisit = await db.visit.findFirst({
+        where: {
+          status: { in: [VisitStatus.REQUESTED, ...COMMITTED_VISIT_STATUSES] },
+          booking: {
+            customerId,
+            status: { in: [BookingStatus.REQUESTED, BookingStatus.CONFIRMED] },
+          },
+          scheduledDate: { in: candidate.occurrences },
+          timeWindowStart: { lt: candidate.timeWindowEnd },
+          timeWindowEnd: { gt: candidate.timeWindowStart },
+        },
+        select: { id: true },
+      });
+    }
 
     const existingHasLiveVisit = Boolean(
       existingRaw?.visits?.some((v) => ACTIVE_VISIT_STATUSES.includes(v.status)),
@@ -863,13 +968,35 @@ export class BookingsService {
         }
       : null;
 
+    const regularPlan =
+      regularPlanRaw && regularPlanRaw.id !== existingRaw?.id
+        ? {
+            id: regularPlanRaw.id,
+            serviceType: regularPlanRaw.serviceType,
+            caregiverName: regularPlanRaw.caregiver?.user?.fullName?.trim() || null,
+            startDate:
+              regularPlanRaw.startDate instanceof Date
+                ? regularPlanRaw.startDate.toISOString().slice(0, 10)
+                : String(regularPlanRaw.startDate ?? ''),
+            endDate:
+              regularPlanRaw.endDate instanceof Date
+                ? regularPlanRaw.endDate.toISOString().slice(0, 10)
+                : String(regularPlanRaw.endDate ?? ''),
+            timeWindowStart: regularPlanRaw.timeWindowStart,
+            timeWindowEnd: regularPlanRaw.timeWindowEnd,
+          }
+        : null;
+
     return {
       hasUnpaidPayment: Boolean(unpaidPayment),
       unpaidVisitId: unpaidPayment?.visitId,
       blockedByLiveVisit: Boolean(liveVisit) || existingHasLiveVisit,
       liveVisitId: liveVisit?.id ?? existingRaw?.visits?.find((v) => ACTIVE_VISIT_STATUSES.includes(v.status))?.id,
       liveBookingId: liveVisit?.bookingId ?? (existingHasLiveVisit ? existingRaw?.id : undefined),
+      openCareRequest,
+      overlappingCustomerVisit,
       blockingBooking,
+      regularPlan,
       existingRaw,
     };
   }
@@ -925,15 +1052,19 @@ export class BookingsService {
       blockedByLiveVisit,
       liveVisitId,
       liveBookingId,
+      openCareRequest,
       blockingBooking,
-    } = await this.loadCustomerBlockingState(this.prisma, user.sub);
+      regularPlan,
+    } = await this.loadCustomerBlockingState(this.prisma, user.sub, { type: BookingType.SINGLE });
     return {
       hasUnpaidPayment,
       unpaidVisitId: unpaidVisitId ?? null,
       blockedByLiveVisit,
       liveVisitId: liveVisitId ?? null,
       liveBookingId: liveBookingId ?? null,
+      openCareRequest: openCareRequest ?? null,
       blockingBooking,
+      regularPlan: regularPlan ?? null,
     };
   }
 

@@ -53,19 +53,51 @@ export function BookingGuardBanner({
     );
   }
 
-  if (!guard.blockingBooking) return null;
-  const b = guard.blockingBooking;
-  return (
-    <div className={`flex items-start gap-2.5 rounded-2xl border border-warning-200 bg-warning-50/80 px-4 py-3 text-sm text-ink-800 ${className ?? ""}`}>
-      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning-600" />
-      <p>
-        {tb("guard.scheduledNotice", {
-          status: b.status === "REQUESTED" ? "pending" : "scheduled",
-          caregiver: b.caregiverName ?? L.specialty(b.serviceType),
-          date: b.startDate ? f.date(b.startDate) : "",
-          window: f.timeWindow(b.timeWindowStart, b.timeWindowEnd),
-        })}
-      </p>
-    </div>
-  );
+  if (guard.openCareRequest) {
+    return (
+      <div className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-200 bg-brand-50/80 px-4 py-3 text-sm text-brand-900 ${className ?? ""}`}>
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-brand-600" />
+          <p>{tb("guard.openBroadcastNotice")}</p>
+        </div>
+        <Link href="/customer" className="shrink-0 font-bold text-brand-700 underline underline-offset-2">
+          {tb("guard.viewCurrent")}
+        </Link>
+      </div>
+    );
+  }
+
+  if (guard.blockingBooking) {
+    const b = guard.blockingBooking;
+    return (
+      <div className={`flex items-start gap-2.5 rounded-2xl border border-warning-200 bg-warning-50/80 px-4 py-3 text-sm text-ink-800 ${className ?? ""}`}>
+        <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning-600" />
+        <p>
+          {tb("guard.scheduledNotice", {
+            status: b.status === "REQUESTED" ? "pending" : "scheduled",
+            caregiver: b.caregiverName ?? L.specialty(b.serviceType),
+            date: b.startDate ? f.date(b.startDate) : "",
+            window: f.timeWindow(b.timeWindowStart, b.timeWindowEnd),
+          })}
+        </p>
+      </div>
+    );
+  }
+
+  if (guard.regularPlan) {
+    const rp = guard.regularPlan;
+    return (
+      <div className={`flex items-start gap-2.5 rounded-2xl border border-ink-200 bg-ink-25 px-4 py-3 text-xs text-ink-700 ${className ?? ""}`}>
+        <TriangleAlert className="mt-0.5 size-4 shrink-0 text-brand-600" />
+        <p>
+          {tb("guard.regularCoexistNotice", {
+            caregiver: rp.caregiverName ?? L.specialty(rp.serviceType),
+            window: f.timeWindow(rp.timeWindowStart, rp.timeWindowEnd),
+          })}
+        </p>
+      </div>
+    );
+  }
+
+  return null;
 }

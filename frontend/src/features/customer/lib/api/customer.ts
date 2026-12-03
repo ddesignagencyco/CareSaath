@@ -21,8 +21,12 @@ import type {
   Visit,
 } from "@shared/caregiver-types";
 import type {
+  AcceptCareOfferResult,
   AddressInput,
+  CareFeeGuide,
+  CareRequestDetail,
   CaregiverSearchItem,
+  CreateCareRequestInput,
   NearbyCaregiver,
   CreateBookingInput,
   CustomerBookingGuard,
@@ -114,9 +118,22 @@ export const caregiversApi = {
       timeWindowEnd?: string;
     },
   ) => http.get<Paginated<CaregiverSearchItem>>("/caregivers", q),
-  /** GET /caregivers/nearby?lat&lng&specialty — nearby-now (emergency) search, nearest first (auth required). */
-  nearbyNow: (lat: number, lng: number, specialty?: Specialty) =>
-    http.get<Paginated<NearbyCaregiver>>("/caregivers/nearby", { lat, lng, limit: 20, ...(specialty ? { specialty } : {}) }),
+  /** GET /caregivers/nearby?lat&lng&specialty&radiusMeters&urgentOnly — nearby online search, nearest first (auth required). */
+  nearbyNow: (
+    lat: number,
+    lng: number,
+    specialty?: Specialty,
+    radiusMeters?: number,
+    urgentOnly?: boolean,
+  ) =>
+    http.get<Paginated<NearbyCaregiver>>("/caregivers/nearby", {
+      lat,
+      lng,
+      limit: 50,
+      ...(specialty ? { specialty } : {}),
+      ...(radiusMeters ? { radiusMeters } : {}),
+      ...(urgentOnly !== undefined ? { urgentOnly } : {}),
+    }),
   /** GET /caregivers/:id (public profile) */
   get: (id: string) => (http.get<PublicCaregiver>(`/caregivers/${id}`)),
 };
@@ -271,4 +288,24 @@ export const notificationsApi = {
   /** POST /notifications/push/subscribe — store this browser's push subscription. */
   pushSubscribe: (sub: { endpoint: string; keys: { p256dh: string; auth: string } }) =>
     http.post<unknown>("/notifications/push/subscribe", sub).then(() => undefined),
+};
+
+export const careRequestsApi = {
+  /** GET /customer/care-requests/fee-guide */
+  feeGuide: (specialty: Specialty, city?: string) =>
+    http.get<CareFeeGuide>("/customer/care-requests/fee-guide", { specialty, ...(city ? { city } : {}) }),
+  /** POST /customer/care-requests */
+  create: (dto: CreateCareRequestInput) => http.post<CareRequestDetail>("/customer/care-requests", dto),
+  /** GET /customer/care-requests/active */
+  getActive: () => http.get<CareRequestDetail | null>("/customer/care-requests/active"),
+  /** GET /customer/care-requests/:id */
+  get: (id: string) => http.get<CareRequestDetail>(`/customer/care-requests/${id}`),
+  /** PATCH /customer/care-requests/:id/rate */
+  boostRate: (id: string, offeredRate: number) =>
+    http.patch<CareRequestDetail>(`/customer/care-requests/${id}/rate`, { offeredRate }),
+  /** POST /customer/care-requests/:id/cancel */
+  cancel: (id: string) => http.post<{ ok: true }>(`/customer/care-requests/${id}/cancel`, {}),
+  /** POST /customer/care-requests/:id/offers/:offerId/accept */
+  acceptOffer: (requestId: string, offerId: string) =>
+    http.post<AcceptCareOfferResult>(`/customer/care-requests/${requestId}/offers/${offerId}/accept`, {}),
 };

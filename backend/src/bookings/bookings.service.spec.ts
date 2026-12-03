@@ -611,6 +611,37 @@ describe('BookingsService.createCustomerBooking', () => {
     });
   });
 
+  it('allows a SINGLE booking alongside an active RECURRING plan when dates/times do not overlap, and blocks overlapping slots', async () => {
+    const { service, prisma } = makeService();
+    setHappyPath(prisma);
+    // Blocking non-recurring query returns null; regularPlan query returns active RECURRING plan; overlap returns null.
+    prisma.booking.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 'b-reg',
+        serviceType: 'PHYSIOTHERAPY',
+        startDate: new Date('2026-11-01T00:00:00.000Z'),
+        endDate: new Date('2026-11-30T00:00:00.000Z'),
+        timeWindowStart: '10:00',
+        timeWindowEnd: '11:00',
+        caregiver: { user: { fullName: 'Dr. Reg' } },
+      });
+    prisma.visit.findFirst.mockResolvedValue(null);
+
+    const created = await service.createCustomerBooking(customer, baseDto);
+    expect(created).toBeDefined();
+
+    // Now simulate overlapping visit with active regular plan.
+    prisma.booking.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    prisma.visit.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'v-reg-overlap' });
+
+    await expect(service.createCustomerBooking(customer, baseDto)).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'CUSTOMER_SCHEDULE_OVERLAP' }),
+    });
+  });
+
   it('blocks cancelling once the caregiver is EN_ROUTE or visit has started', async () => {
     const { service, prisma } = makeService();
     prisma.booking.findFirst.mockResolvedValue({
@@ -809,6 +840,52 @@ describe('Caregiver & customer anti-spam / double-booking concurrency hardening'
         timeWindowStart: '10:00',
         timeWindowEnd: '11:00',
         isImmediate: true,
+      }),
+    ).rejects.toThrow(/currently on an active visit/i);
+  });
+
+  it('blocks direct customer booking from Find Care while caregiver is on an active visit', async () => {
+    const { service, prisma } = makeService();
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
+      cb({
+        booking: prisma.booking,
+        visit: prisma.visit,
+        payment: prisma.payment,
+        promoCode: prisma.promoCode,
+        careRequest: { findFirst: vi.fn().mockResolvedValue(null) },
+      }),
+    );
+    prisma.patientProfile.findFirst.mockResolvedValue({ id: 'pat-1' });
+    prisma.address.findFirst.mockResolvedValue({
+      id: 'addr-1',
+      city: 'Lahore',
+      latitude: 31.5204,
+      longitude: 74.3587,
+    });
+    prisma.caregiverProfile.findFirst.mockResolvedValue({
+      id: 'cg-1',
+      userId: 'u-cg',
+      specialty: 'DOCTOR',
+      ratePerVisit: 3000,
+    });
+    prisma.visit.findMany.mockResolvedValue([]);
+    prisma.booking.findFirst.mockResolvedValue(null);
+    prisma.booking.count.mockResolvedValue(0);
+    // loadCustomerBlockingState calls visit.findFirst twice (liveVisit, overlappingCustomerVisit) -> null; then cgActive returns v-cg-busy!
+    prisma.visit.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 'v-cg-busy' });
+
+    await expect(
+      service.createCustomerBooking(customer, {
+        patientId: 'pat-1',
+        caregiverId: 'cg-1',
+        addressId: 'addr-1',
+        startDate: '2026-12-10',
+        endDate: '2026-12-10',
+        timeWindowStart: '10:00',
+        timeWindowEnd: '11:00',
       }),
     ).rejects.toThrow(/currently on an active visit/i);
   });

@@ -41,6 +41,12 @@ export const RealtimeEvents = {
   notificationRead: 'notification.read',
   /** A caregiver's live GPS fix while EN_ROUTE, pushed to the visit's customer only. */
   visitLocation: 'visit.location',
+  /** Live radar + presence events. */
+  caregiverPresence: 'caregiver.presence',
+  careRequestNew: 'care_request.new',
+  careRequestUpdated: 'care_request.updated',
+  careRequestClosed: 'care_request.closed',
+  careOfferUpsert: 'care_offer.upsert',
 } as const;
 
 /**

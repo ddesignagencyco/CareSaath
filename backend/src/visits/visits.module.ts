@@ -575,6 +575,9 @@ export class VisitsService {
     if (!canTransition(visit.status, to)) {
       throw new BadRequestException(`Cannot move visit from ${visit.status} to ${to}`);
     }
+    if (to === VisitStatus.EN_ROUTE && !(visit.booking as { isImmediate?: boolean } | null)?.isImmediate) {
+      await this.assertNotTooEarly(visit, 'start travel');
+    }
     const from = visit.status;
     let bookingCompleted = false;
     const cgId = (visit.booking.caregiver as { id?: string } | null)?.id;
@@ -882,7 +885,11 @@ export class VisitsService {
       entityType: 'Visit',
       entityId: id,
     });
-    const devCode = process.env.NODE_ENV !== 'production' ? code : undefined;
+    const allowOtpEcho =
+      process.env['VISIT_OTP_DEV_ECHO'] === 'true' &&
+      process.env['NODE_ENV'] !== 'production' &&
+      process.env['RENDER'] !== 'true';
+    const devCode = allowOtpEcho ? code : undefined;
     return { ttlSeconds, sentTo: visit.booking.customer.phone, ...(devCode ? { devCode } : {}) };
   }
 
@@ -947,12 +954,16 @@ export class VisitsService {
    * app can never disagree about whether a caregiver is allowed to check in.
    * Visits without timing data (legacy rows) are left alone.
    */
-  private async assertNotTooEarly(visit: {
-    scheduledDate?: Date | string | null;
-    timeWindowStart?: string | null;
-  }): Promise<void> {
+  private async assertNotTooEarly(
+    visit: {
+      scheduledDate?: Date | string | null;
+      timeWindowStart?: string | null;
+    },
+    action: 'check in' | 'start travel' = 'check in',
+  ): Promise<void> {
     if (!visit.scheduledDate || !visit.timeWindowStart) return;
-    const grace = await this.config.getNumber('visit.earlyArrivalGraceMinutes');
+    const configured = await this.config.getNumber('visit.earlyArrivalGraceMinutes').catch(() => 30);
+    const grace = action === 'start travel' ? Math.min(configured > 0 ? configured : 30, 30) : configured;
     if (grace <= 0) return;
     const start = scheduledStartAt({
       scheduledDate: new Date(visit.scheduledDate),
@@ -960,9 +971,9 @@ export class VisitsService {
     });
     const earliest = new Date(start.getTime() - grace * 60 * 1000);
     if (new Date() < earliest) {
-      const minutes = Math.round((start.getTime() - Date.now()) / 60_000);
+      const minutes = Math.max(1, Math.round((start.getTime() - Date.now()) / 60_000));
       throw new BadRequestException(
-        `You can check in only ${grace} minutes before the visit starts (still ${minutes} minutes away)`,
+        `You can ${action} only ${grace} minutes before the visit starts (still ${minutes} minutes away)`,
       );
     }
   }

@@ -42,6 +42,12 @@ export const NOTIFICATION_EVENTS: Record<string, NotificationEventDefinition> = 
   'visit.rescheduled': { audience: CAREGIVER, title: 'Visit rescheduled' },
   'review.received': { audience: CAREGIVER, title: 'New review' },
 
+  // ---- Live care broadcasts & offers (urgent, scheduled, and regular)
+  'care_request.new': { audience: CAREGIVER, title: 'New care request nearby' },
+  'care_offer.received': { audience: CUSTOMER, title: 'New caregiver offer received' },
+  'care_request.won': { audience: CAREGIVER, title: 'Your offer was accepted' },
+  'care_request.closed': { audience: CAREGIVER, title: 'Care request closed', skipEmail: true },
+
   // ---- Payments
   'payment.cash.initiated': { audience: CAREGIVER, title: 'Cash payment started' },
   'payment.cash.customer_confirmed': { audience: CAREGIVER, title: 'Customer says cash was handed over' },

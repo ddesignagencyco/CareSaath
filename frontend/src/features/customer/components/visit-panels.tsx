@@ -82,7 +82,7 @@ export function VisitTracker({ visit }: { visit: CustomerVisitDetail }) {
 }
 
 /**
- * Live caregiver position + a prominent, inDrive-style ETA card while the visit
+ * Live caregiver position + a prominent live ETA card while the visit
  * is EN_ROUTE. Seeded by GET /customer/visits/:id/location and updated live by
  * the `visit.location` socket event (wired in useRealtime → query key
  * ["visit-location", id]). Between GPS fixes the ETA ticks down locally once a

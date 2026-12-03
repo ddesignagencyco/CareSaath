@@ -101,6 +101,25 @@ describe('CaregiversService — nearby-now search', () => {
       }),
     );
   });
+
+  it('returns all online verified caregivers when urgentOnly=false', async () => {
+    const { service, prisma } = makeService();
+    prisma.caregiverProfile.findMany.mockResolvedValue([
+      candidate('online-sched', 31.52 + 0.009, 74.35),
+    ]);
+    prisma.visit.count.mockResolvedValue(0);
+    const result = await service.searchNearbyNow({
+      immediate: true,
+      urgentOnly: false,
+      lat: 31.52,
+      lng: 74.35,
+      page: 1,
+      limit: 20,
+    });
+    expect(result.total).toBe(1);
+    const where = prisma.caregiverProfile.findMany.mock.calls[0]![0].where;
+    expect(where).not.toHaveProperty('acceptingImmediate');
+  });
 });
 
 describe('CaregiversService — available now', () => {
@@ -125,5 +144,25 @@ describe('CaregiversService — available now', () => {
     const { service, prisma } = makeService();
     prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg', verificationStatus: 'PENDING' });
     await expect(service.setAvailableNow(cgUser, { available: true })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('sets acceptingImmediate=false without clearing live location when emergency visits are turned off', async () => {
+    const { service, prisma } = makeService();
+    const fixAt = new Date();
+    prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg', verificationStatus: 'APPROVED' });
+    prisma.caregiverProfile.update.mockResolvedValue({
+      id: 'cg',
+      acceptingImmediate: false,
+      locationUpdatedAt: fixAt,
+      verificationStatus: 'APPROVED',
+    });
+
+    const res = await service.setAvailableNow(cgUser, { available: false });
+    expect(res).toEqual({ acceptingImmediate: false, availableNow: false, locationUpdatedAt: fixAt });
+    expect(prisma.caregiverProfile.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { acceptingImmediate: false },
+      }),
+    );
   });
 });

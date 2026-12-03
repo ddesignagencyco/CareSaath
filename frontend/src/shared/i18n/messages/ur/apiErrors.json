@@ -95,5 +95,14 @@
   "Reschedule_limit_reached_for_this_booking_Please_keep_this_slot_or_cancel_if_you_need_a_new_plan": "اس بکنگ کا وقت تبدیل کرنے کی حد پوری ہو چکی ہے۔",
   "This_caregiver_does_not_serve_your_selected_city": "یہ کیئرگیور آپ کے منتخب شہر میں دستیاب نہیں ہیں۔",
   "Offered_fee_cannot_be_less_than_the_caregiver_minimum_fee": "پیشکش کردہ فیس کیئرگیور کی کم از کم فیس سے کم نہیں ہو سکتی۔",
-  "Offered_fee_cannot_exceed_the_caregiver_maximum_fee": "پیشکش کردہ فیس کیئرگیور کی زیادہ سے زیادہ فیس سے زیادہ نہیں ہو سکتی۔"
+  "Offered_fee_cannot_exceed_the_caregiver_maximum_fee": "پیشکش کردہ فیس کیئرگیور کی زیادہ سے زیادہ فیس سے زیادہ نہیں ہو سکتی۔",
+  "You_already_have_an_active_live_broadcast_running": "آپ کی ایک لائیو براڈکاسٹ درخواست پہلے سے چل رہی ہے۔",
+  "You_already_have_a_scheduled_visit_in_your_active_plan_during_that_date_and_time_window": "اس تاریخ اور وقت پر آپ کے باقاعدہ پلان کا ایک وزٹ پہلے سے طے ہے۔",
+  "Your_active_regular_plan_already_has_a_visit_scheduled_right_now": "آپ کے باقاعدہ پلان کا ایک وزٹ اس وقت طے ہے۔",
+  "You_already_have_an_active_live_caregiver_broadcast_open_Wait_for_offers_or_cancel_it_before_creating_a_direct_booking": "آپ کی ایک لائیو درخواست پہلے سے کھلی ہے۔ آفرز کا انتظار کریں یا اسے منسوخ کریں۔",
+  "Go_online_with_a_live_location_before_sending_an_offer": "آفر بھیجنے سے پہلے لائیو لوکیشن کے ساتھ آن لائن ہوں۔",
+  "This_request_is_no_longer_open": "یہ درخواست اب کھلی نہیں رہی۔",
+  "This_offer_has_expired_or_is_no_longer_available": "اس آفر کی میعاد ختم ہو چکی ہے یا اب دستیاب نہیں۔",
+  "This_caregiver_just_started_another_visit_please_choose_another_offer": "یہ کیئرگیور ابھی کسی اور وزٹ پر نکل چکے ہیں؛ براہِ کرم کوئی اور آفر منتخب کریں۔",
+  "Complete_your_active_visit_and_checkout_before_going_offline": "آف لائن جانے سے پہلے اپنا جاری وزٹ اور چیک آؤٹ مکمل کریں۔"
 }

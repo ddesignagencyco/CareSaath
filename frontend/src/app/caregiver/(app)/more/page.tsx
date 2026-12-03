@@ -1,8 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Languages, LogOut, MapPin, Maximize2 } from "lucide-react";
-import { Switch } from "@shared/ui/switch";
+import { ChevronRight, Languages, LogOut, Maximize2 } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
@@ -17,7 +16,6 @@ import { NotificationPrefsCard } from "@shared/notifications/notification-prefs"
 import { meApi, notificationsApi, profileApi } from "@/features/caregiver/lib/api/caregiver";
 import { keys } from "@/features/caregiver/lib/api/keys";
 import { useMe, useSignOut } from "@/features/caregiver/lib/auth";
-import { useLocationSharing } from "@/features/caregiver/lib/use-live-location";
 
 /** Mobile overflow menu (the desktop sidebar lists these directly). */
 export default function MorePage() {
@@ -29,7 +27,6 @@ export default function MorePage() {
   const tp = useTranslations("common.photo");
   const photoUrl = usePhotoUrl(profile.data?.photoKey ?? null);
   const [viewOpen, setViewOpen] = useState(false);
-  const [shareLocation, setShareLocation] = useLocationSharing();
 
   return (
     <>
@@ -68,18 +65,6 @@ export default function MorePage() {
           <Languages className="size-5 text-ink-400" />
           <span className="flex-1">{tc("language.label")}</span>
           <LanguageToggle onChange={(l) => meApi.update({ preferredLanguage: l === "ur" ? "UR" : "EN" }).catch(() => undefined)} />
-        </div>
-      </Card>
-
-      <Card className="p-5">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <p className="flex items-center gap-2 text-sm font-semibold text-ink-900">
-              <MapPin className="size-4 text-ink-400" /> {t("location.title")}
-            </p>
-            <p className="mt-1 text-xs text-ink-500">{t("location.hint")}</p>
-          </div>
-          <Switch checked={shareLocation} onCheckedChange={setShareLocation} aria-label={t("location.title")} />
         </div>
       </Card>
 

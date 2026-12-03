@@ -96,5 +96,14 @@
   "Reschedule_limit_reached_for_this_booking_Please_keep_this_slot_or_cancel_if_you_need_a_new_plan": "Reschedule limit reached for this booking.",
   "This_caregiver_does_not_serve_your_selected_city": "This caregiver does not serve your selected city.",
   "Offered_fee_cannot_be_less_than_the_caregiver_minimum_fee": "Offered fee cannot be less than the caregiver's minimum fee.",
-  "Offered_fee_cannot_exceed_the_caregiver_maximum_fee": "Offered fee cannot exceed the caregiver's maximum fee."
+  "Offered_fee_cannot_exceed_the_caregiver_maximum_fee": "Offered fee cannot exceed the caregiver's maximum fee.",
+  "You_already_have_an_active_live_broadcast_running": "You already have an active live broadcast running.",
+  "You_already_have_a_scheduled_visit_in_your_active_plan_during_that_date_and_time_window": "You already have a scheduled visit in your active plan during that date and time window.",
+  "Your_active_regular_plan_already_has_a_visit_scheduled_right_now": "Your active regular plan already has a visit scheduled right now.",
+  "You_already_have_an_active_live_caregiver_broadcast_open_Wait_for_offers_or_cancel_it_before_creating_a_direct_booking": "You already have an active live caregiver broadcast open. Wait for offers or cancel it first.",
+  "Go_online_with_a_live_location_before_sending_an_offer": "Go online with a live location before sending an offer.",
+  "This_request_is_no_longer_open": "This request is no longer open.",
+  "This_offer_has_expired_or_is_no_longer_available": "This offer has expired or is no longer available.",
+  "This_caregiver_just_started_another_visit_please_choose_another_offer": "This caregiver just started another visit; please choose another offer.",
+  "Complete_your_active_visit_and_checkout_before_going_offline": "Complete your active visit and checkout before going offline."
 }

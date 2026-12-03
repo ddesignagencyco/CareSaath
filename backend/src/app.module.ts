@@ -21,6 +21,7 @@ import { CaregiversModule } from './caregivers/caregivers.module.js';
 import { VerificationModule } from './verification/verification.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { BookingsModule } from './bookings/bookings.module.js';
+import { CareRequestsModule } from './care-requests/care-requests.module.js';
 import { BookingExpiryModule } from './bookings/booking-expiry.service.js';
 import { VisitsModule } from './visits/visits.module.js';
 import { FeedbackModule } from './feedback/feedback.module.js';
@@ -77,6 +78,7 @@ const THROTTLE_LIMIT = Number(process.env['THROTTLE_LIMIT'] ?? 600);
     VerificationModule,
     NotificationsModule,
     BookingsModule,
+    CareRequestsModule,
     BookingExpiryModule,
     VisitsModule,
     FeedbackModule,

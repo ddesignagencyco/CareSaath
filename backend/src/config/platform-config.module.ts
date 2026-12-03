@@ -133,8 +133,8 @@ export const CONFIG_DEFINITIONS: ConfigDefinition[] = [
   {
     key: 'visit.earlyArrivalGraceMinutes',
     envVar: 'VISIT_EARLY_ARRIVAL_GRACE_MINUTES',
-    envDefault: 15,
-    description: 'Minutes before the visit time window start a caregiver may check in. Earlier check-ins are rejected on both web and mobile. 0 disables the check.',
+    envDefault: 30,
+    description: 'Minutes before the visit time window start a caregiver may start travel or check in. Earlier starts/check-ins are rejected on both web and mobile. 0 disables the check.',
   },
   {
     key: 'booking.immediateLockBeforeConfirmedMinutes',
