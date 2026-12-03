@@ -2,6 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { EmailService } from '../email/email.service.js';
 import { sendWhatsAppOtp } from '../services/whatsappOtp.service.js';
 import { OtpPurpose } from '../generated/prisma/client.js';
+import { maskValue } from '../common/crypto/field-encryption.js';
 import {
   otpCodeEmailSubject,
   otpMirrorSubject,
@@ -90,6 +91,6 @@ export class SmsService {
   }
 
   async sendVisitAlert(phone: string, message: string): Promise<void> {
-    this.logger.log(`[DEV-SMS] Visit alert for ${phone}: ${message}`);
+    this.logger.log(`[DEV-SMS] Visit alert for ${maskValue(phone, 4)}: ${message.length} chars`);
   }
 }

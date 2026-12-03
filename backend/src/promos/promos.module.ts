@@ -305,7 +305,22 @@ export class PromosService {
     return { promo, discountAmount: computeDiscount(baseAmount, promo.discountType, promo.discountValue) };
   }
 
-  /** Increment usage for a redeemed code (best-effort, never fails the booking). */
+  /** Increment usage inside a transaction with conditional maxUses check to prevent oversubscription races. */
+  async redeemInTx(
+    tx: { promoCode: { updateMany: PrismaService['promoCode']['updateMany'] } },
+    promoId: string,
+    maxUses: number | null,
+  ) {
+    const res = await tx.promoCode.updateMany({
+      where: { id: promoId, ...(maxUses !== null ? { usesCount: { lt: maxUses } } : {}) },
+      data: { usesCount: { increment: 1 } },
+    });
+    if (res.count === 0) {
+      throw new BadRequestException('Promo code has reached its usage limit');
+    }
+  }
+
+  /** Increment usage for a redeemed code (legacy non-tx helper). */
   async redeem(promoId: string) {
     await this.prisma.promoCode.update({
       where: { id: promoId },

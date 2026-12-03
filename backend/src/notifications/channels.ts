@@ -6,6 +6,7 @@ import {
   getWhatsAppStatus,
   sendWhatsAppNotification,
 } from '../services/whatsappOtp.service.js';
+import { maskValue } from '../common/crypto/field-encryption.js';
 import { eventDefinition } from './events.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 
@@ -48,7 +49,7 @@ export class SmsChannelAdapter implements NotificationChannelAdapter {
     const text = delivery.title
       ? `${delivery.title}: ${delivery.message ?? ''}`.trim()
       : (delivery.message ?? delivery.event);
-    this.logger.log(`[DEV-SMS] ${delivery.phone}: ${text}`);
+    this.logger.log(`[DEV-SMS] ${maskValue(delivery.phone, 4)}: ${text.length} chars`);
   }
 }
 
@@ -141,6 +142,7 @@ function formatDate(date: Date | string | null | undefined): string {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+    timeZone: 'Asia/Karachi',
   });
 }
 
@@ -316,8 +318,11 @@ export class EmailChannelAdapter implements NotificationChannelAdapter {
       });
       if (careReq) {
         const isCaregiver = delivery.role === UserRole.CAREGIVER;
-        const location = [careReq.address?.addressLine, careReq.address?.city].filter(Boolean).join(', ');
-        const offeredFee = `Rs ${Math.round(careReq.offeredRate / 100).toLocaleString()} / visit`;
+        // Never leak exact customer street address or patient name in broadcast alerts before acceptance.
+        const location = isCaregiver
+          ? (careReq.address?.city || careReq.city)
+          : ([careReq.address?.addressLine, careReq.address?.city].filter(Boolean).join(', ') || careReq.city);
+        const offeredFee = `Rs ${Math.round(careReq.offeredRate / 100).toLocaleString('en-PK')} / visit`;
         const timing = careReq.isUrgent
           ? 'Urgent · Right now'
           : `${careReq.bookingType === 'RECURRING' ? 'Regular plan' : 'Scheduled'}${
@@ -331,8 +336,8 @@ export class EmailChannelAdapter implements NotificationChannelAdapter {
           ['Service', formatSpecialty(careReq.specialty)],
           ['Timing', timing],
           ['Offered Fee', offeredFee],
-          ['Patient', careReq.patient?.name],
-          ['Location', location || careReq.city],
+          ...(!isCaregiver ? ([['Patient', careReq.patient?.name]] as Array<[string, string | null | undefined]>) : []),
+          ['Location', location],
         ];
         return {
           facts,
@@ -351,7 +356,7 @@ export class EmailChannelAdapter implements NotificationChannelAdapter {
           ? Number(payload['amount'])
           : NaN;
       const amount = Number.isFinite(rawAmount)
-        ? `Rs ${(rawAmount / 100).toLocaleString()}`
+        ? `Rs ${(rawAmount / 100).toLocaleString('en-PK')}`
         : null;
       const facts: Array<[string, string | null | undefined]> = [
         ['Amount', amount],
@@ -374,7 +379,7 @@ export class EmailChannelAdapter implements NotificationChannelAdapter {
           ? Number(payload['amount'])
           : NaN;
       const amount = Number.isFinite(rawAmount)
-        ? `Rs ${(rawAmount / 100).toLocaleString()}`
+        ? `Rs ${(rawAmount / 100).toLocaleString('en-PK')}`
         : null;
       return {
         facts: amount ? [['Amount', amount]] : undefined,

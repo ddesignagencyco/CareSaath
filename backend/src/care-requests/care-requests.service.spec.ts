@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BookingStatus,
@@ -667,9 +667,82 @@ describe('CareRequestsService', () => {
     expect(radar.items[0]).toMatchObject({
       id: 'req-sched',
       isUrgent: false,
-      lat: 31.5204,
-      lng: 74.3587,
+      // Radar rounds pre-acceptance coordinates to 3 decimals (~110m privacy zone).
+      lat: 31.52,
+      lng: 74.359,
       patientFirstName: 'Sara',
     });
+  });
+
+  it('blocks duplicate submitOffer while an active PENDING offer exists to prevent notification spam', async () => {
+    const { service, prisma, notifications } = makeService();
+    prisma.caregiverProfile.findUnique.mockResolvedValue({
+      id: 'cg-1',
+      userId: 'u-cg-1',
+      specialty: Specialty.DOCTOR,
+      verificationStatus: VerificationStatus.APPROVED,
+      acceptingImmediate: true,
+      locationUpdatedAt: new Date(),
+      currentLat: 31.52,
+      currentLng: 74.35,
+      minRatePerVisit: 60000,
+      maxRatePerVisit: 200000,
+      serviceArea: { cities: ['Lahore'] },
+      user: { fullName: 'Dr. Fatima' },
+    });
+    prisma.visit.count.mockResolvedValue(0);
+    prisma.careRequest.findUnique.mockResolvedValue({
+      id: 'req-1',
+      customerId: 'cust-1',
+      specialty: Specialty.DOCTOR,
+      offeredRate: 60000,
+      lat: 31.5204,
+      lng: 74.3587,
+      city: 'Lahore',
+      currentRadiusMeters: 5000,
+      maxRadiusMeters: 50000,
+      status: CareRequestStatus.OPEN,
+      expiresAt: new Date(Date.now() + 240_000),
+      createdAt: new Date(),
+    });
+    prisma.careOffer.findUnique.mockResolvedValue({
+      id: 'off-pending',
+      requestId: 'req-1',
+      caregiverId: 'cg-1',
+      offeredRate: 60000,
+      status: CareOfferStatus.PENDING,
+      expiresAt: new Date(Date.now() + 60_000),
+      updatedAt: new Date(Date.now() - 20_000),
+    });
+
+    await expect(
+      service.submitOffer(caregiverUser, 'req-1', { offeredRate: 60000 }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(notifications.notify).not.toHaveBeenCalled();
+  });
+
+  it('allows customer to decline an individual caregiver offer and notifies both parties via realtime', async () => {
+    const { service, prisma, realtime } = makeService();
+    prisma.careRequest.findFirst.mockResolvedValue({ id: 'req-1', status: CareRequestStatus.OPEN });
+    prisma.careOffer.findFirst.mockResolvedValue({
+      id: 'off-1',
+      requestId: 'req-1',
+      caregiverId: 'cg-1',
+      status: CareOfferStatus.PENDING,
+      caregiver: { userId: 'u-cg-1' },
+    });
+    prisma.careOffer.updateMany.mockResolvedValue({ count: 1 });
+
+    const res = await service.declineOffer(customer, 'req-1', 'off-1');
+    expect(res).toEqual({ ok: true });
+    expect(prisma.careOffer.updateMany).toHaveBeenCalledWith({
+      where: { id: 'off-1', requestId: 'req-1', status: CareOfferStatus.PENDING },
+      data: { status: CareOfferStatus.REJECTED },
+    });
+    expect(realtime.emit).toHaveBeenCalledWith(
+      { users: ['cust-1', 'u-cg-1'] },
+      'care_offer.upsert',
+      expect.objectContaining({ requestId: 'req-1', offerId: 'off-1', rejected: true }),
+    );
   });
 });

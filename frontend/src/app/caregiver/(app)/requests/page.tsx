@@ -1,7 +1,6 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import clsx from "clsx";
 import { CalendarDays, Check, Clock3, Inbox, MapPin, Repeat, X, Zap } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
@@ -11,76 +10,19 @@ import { useAction } from "@shared/api/use-action";
 import { Badge } from "@shared/ui/badge";
 import { Button } from "@shared/ui/button";
 import { Card } from "@shared/ui/card";
-import { Field, Textarea } from "@shared/ui/field";
 import { EmptyState, ErrorState, FilterTabs, TableSkeleton } from "@shared/ui/misc";
 import { DataTable } from "@shared/ui/data-table";
 import { Select } from "@shared/ui/select";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Modal } from "@shared/ui/overlay";
 import { useFmt } from "@shared/i18n/use-fmt";
 import { useLabels } from "@shared/i18n/use-labels";
 import type { CaregiverBookingListItem } from "@shared/caregiver-types";
 import { RespondCountdown } from "@shared/ui/respond-countdown";
+import { DeclineBookingDialog } from "@/features/caregiver/components/decline-booking-dialog";
 import { CaregiverLiveRadarPanel } from "@/features/caregiver/components/live-radar-panel";
 import { bookingsApi, profileApi, visitsApi } from "@/features/caregiver/lib/api/caregiver";
 import { keys } from "@/features/caregiver/lib/api/keys";
 import { useNow } from "@shared/hooks/use-now";
-
-const DECLINE_REASONS = ["notAvailable", "tooFar", "outsideSpecialty", "fullyBooked"] as const;
-
-function DeclineDialog({ booking, onClose }: { booking: CaregiverBookingListItem; onClose: () => void }) {
-  const t = useTranslations("caregiverA.requests.decline");
-  const [reason, setReason] = useState("");
-  const qc = useQueryClient();
-  const decline = useAction(() => bookingsApi.decline(booking.id, reason.trim() || undefined), {
-    invalidate: [keys.bookings, keys.visits],
-    success: t("success"),
-    onSuccess: onClose,
-    // If the request is already gone (customer cancelled/another caregiver took it), drop the stale card.
-    onError: () => {
-      qc.invalidateQueries({ queryKey: keys.bookings });
-    },
-  });
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title={t("title")}
-      description={t("description", { name: booking.patient.name, count: booking.visits.length })}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            {t("keep")}
-          </Button>
-          <Button variant="danger" loading={decline.isPending} onClick={() => decline.mutate(undefined)}>
-            {t("confirm")}
-          </Button>
-        </>
-      }
-    >
-      <div className="space-y-3">
-        <div className="flex flex-wrap gap-2">
-          {DECLINE_REASONS.map((k) => t(`reasons.${k}`)).map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => setReason(r)}
-              className={clsx(
-                "rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors",
-                reason === r ? "border-brand-500 bg-brand-50 text-brand-800" : "border-ink-200 text-ink-600 hover:bg-ink-50",
-              )}
-            >
-              {r}
-            </button>
-          ))}
-        </div>
-        <Field label={t("reasonLabel")} hint={t("reasonHint", { count: reason.length })}>
-          {(id) => <Textarea id={id} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />}
-        </Field>
-      </div>
-    </Modal>
-  );
-}
 
 function RequestCard({ booking, commissionPct, priorVisits }: { booking: CaregiverBookingListItem; commissionPct: number | null; priorVisits: number }) {
   const now = useNow(60_000);
@@ -108,8 +50,8 @@ function RequestCard({ booking, commissionPct, priorVisits }: { booking: Caregiv
       qc.invalidateQueries({ queryKey: keys.bookings });
     },
   });
-  const perVisit = booking.rateSnapshot - booking.discountAmount;
-  // Mirror the backend split exactly (caregiverAmount = amount − round(amount·pct/100)).
+  const perVisit = booking.rateSnapshot;
+  // Mirror the backend split exactly (caregiverAmount = amount − round(amount·pct/100)). Promo discounts do not reduce caregiver payout.
   const youEarn = commissionPct !== null ? perVisit - Math.round((perVisit * commissionPct) / 100) : null;
   const recurring = booking.type === "RECURRING" && booking.recurrenceRule;
 
@@ -118,7 +60,7 @@ function RequestCard({ booking, commissionPct, priorVisits }: { booking: Caregiv
       <Card className="flex h-full flex-col overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 bg-accent-50/50 px-5 py-3">
         <RespondCountdown respondBy={booking.respondBy} />
-        <span className="text-xs text-ink-500">{t("requested", { time: f.relativeTime(booking.createdAt) })}</span>
+        <span className="text-xs text-ink-500">{t("requested", { time: f.relativeTime(booking.createdAt, now) })}</span>
       </div>
       <div className="flex flex-1 flex-col p-5">
         <div className="flex items-start justify-between gap-4">
@@ -201,7 +143,7 @@ function RequestCard({ booking, commissionPct, priorVisits }: { booking: Caregiv
           {!accept.isPending && <Check className="size-4" />} {t("accept")}
         </Button>
       </div>
-      {declining && <DeclineDialog booking={booking} onClose={() => setDeclining(false)} />}
+      {declining && <DeclineBookingDialog booking={booking} onClose={() => setDeclining(false)} />}
     </Card>
     </div>
   );

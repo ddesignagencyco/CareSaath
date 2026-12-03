@@ -18,23 +18,22 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import {
   ApiBearerAuth,
   ApiBody,
   ApiConsumes,
   ApiOperation,
-  ApiProperty,
   ApiPropertyOptional,
   ApiTags,
 } from '@nestjs/swagger';
-import { IsEmail, IsEnum, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsEnum, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { Language, UserRole, UserStatus } from '../generated/prisma/client.js';
 import { AuditService } from '../common/audit/audit.module.js';
 import type { AuthUser } from '../common/decorators/current-user.decorator.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Public } from '../common/decorators/public.decorator.js';
-import { Roles } from '../common/decorators/roles.decorator.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 import { StorageService } from '../common/storage/storage.module.js';
 import { EmailModule } from '../email/email.module.js';
@@ -352,6 +351,7 @@ export class UsersController {
     return this.users.deactivateSelf(user);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @Post('me/phone/request')
   @ApiOperation({
     summary: 'Start a phone number change',
@@ -361,6 +361,7 @@ export class UsersController {
     return this.users.requestPhoneChange(user, dto);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('me/phone/verify')
   @ApiOperation({
     summary: 'Complete a phone number change',

@@ -4,6 +4,7 @@ import { Crosshair, Loader2, MapPin, Search, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type * as Leaflet from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { attachMapTiles } from "./map-tiles";
 
 interface SearchResult {
   name: string;
@@ -63,7 +64,7 @@ export function LocationPickerMap({
   useEffect(() => {
     let cancelled = false;
     let observer: ResizeObserver | null = null;
-    let fallbackTimer: number | null = null;
+    let cleanupTiles: (() => void) | null = null;
 
     async function init() {
       if (!containerRef.current || mapRef.current) return;
@@ -77,32 +78,7 @@ export function LocationPickerMap({
         attributionControl: false,
       });
 
-      let anyTileLoaded = false;
-      let fallbackAdded = false;
-      const addFallback = () => {
-        if (fallbackAdded || cancelled || !mapRef.current) return;
-        fallbackAdded = true;
-        const fb = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 });
-        fb.on("tileload", () => {
-          if (!cancelled) setTilesLoaded(true);
-        });
-        fb.addTo(map);
-      };
-
-      const primaryTiles = L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-        { maxZoom: 19 },
-      );
-      primaryTiles.on("tileload", () => {
-        anyTileLoaded = true;
-        if (!cancelled) setTilesLoaded(true);
-      });
-      primaryTiles.on("tileerror", addFallback);
-      primaryTiles.addTo(map);
-
-      fallbackTimer = window.setTimeout(() => {
-        if (!anyTileLoaded) addFallback();
-      }, 4000);
+      cleanupTiles = attachMapTiles(L, map, () => cancelled, () => setTilesLoaded(true));
 
       const marker = L.marker([lat, lng], {
         draggable: true,
@@ -149,7 +125,7 @@ export function LocationPickerMap({
 
     return () => {
       cancelled = true;
-      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      cleanupTiles?.();
       if (observer) {
         observer.disconnect();
         observer = null;
@@ -318,7 +294,7 @@ export function LocationPickerMap({
         )}
       </div>
 
-      <div className="relative z-0 overflow-hidden rounded-xl border border-ink-200 bg-ink-50">
+      <div className="relative z-0 isolate overflow-hidden rounded-xl border border-ink-200 bg-ink-50">
         <div ref={containerRef} className="h-60 w-full" />
         {!tilesLoaded && (
           <div className="pointer-events-none absolute inset-0 z-[350] flex items-end justify-start bg-ink-50/40 p-2.5">

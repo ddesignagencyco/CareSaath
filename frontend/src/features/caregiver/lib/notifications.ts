@@ -120,6 +120,13 @@ export function useDescribe(): (n: AppNotification) => NotificationView {
           return { title: t("events.strikeRecorded.title"), body: t("events.strikeRecorded.body"), href: null, tone: "danger" };
         case "caregiver.suspended":
           return { title: t("events.suspended.title"), body: t("events.suspended.body"), href: "/caregiver/status", tone: "danger" };
+        case "call.missed":
+          return {
+            title: t("events.callMissed.title"),
+            body: t("events.callMissed.body"),
+            href: typeof p.visitId === "string" ? `/caregiver/visits/${p.visitId}` : "/caregiver/messages",
+            tone: "accent",
+          };
         default:
           // Prefer server-written copy if available; humanize event slug only as last resort.
           return {

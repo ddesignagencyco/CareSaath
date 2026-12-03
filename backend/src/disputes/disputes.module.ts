@@ -287,6 +287,15 @@ export class DisputesService {
       throw new NotFoundException('Dispute not found');
     }
     const assignedAdminId = dto.adminId ?? admin.sub;
+    if (dto.adminId) {
+      const target = await this.prisma.user.findFirst({
+        where: { id: dto.adminId, role: UserRole.ADMIN, status: 'ACTIVE' },
+        select: { id: true },
+      });
+      if (!target) {
+        throw new BadRequestException('Assigned user must be an active admin');
+      }
+    }
     const updated = await this.prisma.dispute.update({
       where: { id },
       data: { assignedAdminId },
@@ -373,6 +382,7 @@ export class DisputesService {
       userId: dispute.raisedById,
       event: 'dispute.resolved',
       payload: { disputeId: id },
+      message: 'Your dispute has been resolved by CareSaath.',
     });
     return updated;
   }

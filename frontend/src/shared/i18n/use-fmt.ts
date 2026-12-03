@@ -7,15 +7,22 @@ import { formatPkMobile } from "../lib/phone";
 
 const DAY = 86_400_000;
 
-/** "YYYY-MM-DD…" (Prisma @db.Date) -> local midnight Date, no timezone shift. */
+const PKT_TZ = "Asia/Karachi";
+const pktDateF = new Intl.DateTimeFormat("en-CA", {
+  timeZone: PKT_TZ,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** "YYYY-MM-DD…" (Prisma @db.Date) -> PKT midnight UTC Date, no browser-timezone shift. */
 function fromDateOnly(dateOnly: string): Date {
   const [y, m, d] = dateOnly.slice(0, 10).split("-").map(Number);
-  return new Date(y, m - 1, d);
+  return new Date(Date.UTC(y, m - 1, d, -5, 0, 0));
 }
 
 function localKey(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return pktDateF.format(new Date(ms));
 }
 
 /**
@@ -28,7 +35,7 @@ export function useFmt() {
   const t = useTranslations("labels.time");
   return useMemo(() => {
     const tag = locale === "ur" ? "ur-PK" : "en-GB";
-    const dtf = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(tag, o);
+    const dtf = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(tag, { timeZone: PKT_TZ, ...o });
     // LTR isolate: "9:00 AM" must not reorder to "AM 9:00" inside Urdu (RTL) text.
     const isolate = (x: string) => `⁦${x}⁩`;
     const dateF = dtf({ day: "numeric", month: "short", year: "numeric" });
@@ -37,13 +44,18 @@ export function useFmt() {
     const shortDayF = dtf({ weekday: "short", day: "numeric", month: "short" });
     const longDayF = dtf({ weekday: "long", day: "numeric", month: "long" });
     // en-GB writes "9:00 am"; en-US keeps the "9:00 AM" style used across the app.
-    const timeF = new Intl.DateTimeFormat(locale === "ur" ? "ur-PK" : "en-US", { hour: "numeric", minute: "2-digit", hour12: true });
+    const timeF = new Intl.DateTimeFormat(locale === "ur" ? "ur-PK" : "en-US", {
+      timeZone: PKT_TZ,
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    });
     const weekdayF = dtf({ weekday: "short" });
     const rtf = new Intl.RelativeTimeFormat(locale === "ur" ? "ur" : "en", { numeric: "auto", style: "short" });
 
     const time = (hhmm: string) => {
       const [h, m] = hhmm.split(":").map(Number);
-      return isolate(timeF.format(new Date(2000, 0, 1, h, m)));
+      return isolate(timeF.format(new Date(Date.UTC(2000, 0, 1, h - 5, m))));
     };
 
     return {
@@ -94,20 +106,20 @@ export function useFmt() {
         return sorted.map((d) => weekdayF.format(new Date(2024, 0, d))).join(locale === "ur" ? "، " : ", ");
       },
       /** Short name for availability day-of-week (0 = Sunday … 6 = Saturday). */
-      dayOfWeek: (dow: number) => weekdayF.format(new Date(2024, 0, dow === 0 ? 7 : dow)),
-      dayOfWeekLong: (dow: number) => dtf({ weekday: "long" }).format(new Date(2024, 0, dow === 0 ? 7 : dow)),
+      dayOfWeek: (dow: number) => weekdayF.format(new Date(Date.UTC(2024, 0, (dow === 0 ? 7 : dow), -5))),
+      dayOfWeekLong: (dow: number) => dtf({ weekday: "long" }).format(new Date(Date.UTC(2024, 0, (dow === 0 ? 7 : dow), -5))),
       age: (dob: string | null, now: number) => {
         if (!dob || !now) return null;
-        const b = new Date(dob);
-        if (Number.isNaN(b.getTime())) return null;
-        const n = new Date(now);
-        let a = n.getFullYear() - b.getFullYear();
-        if (n.getMonth() < b.getMonth() || (n.getMonth() === b.getMonth() && n.getDate() < b.getDate())) a--;
+        const [by, bm, bd] = dob.slice(0, 10).split("-").map(Number);
+        if (!by || !bm || !bd) return null;
+        const [ny, nm, nd] = pktDateF.format(new Date(now)).split("-").map(Number);
+        let a = ny - by;
+        if (nm < bm || (nm === bm && nd < bd)) a--;
         if (a <= 0) {
-          let months = (n.getFullYear() - b.getFullYear()) * 12 + (n.getMonth() - b.getMonth());
-          if (n.getDate() < b.getDate()) months--;
+          let months = (ny - by) * 12 + (nm - bm);
+          if (nd < bd) months--;
           if (months <= 0) return null;
-          return `${months} mo`;
+          return t("ageMonths", { n: months });
         }
         return t("ageYears", { n: a });
       },

@@ -1,6 +1,7 @@
 "use client";
 
 import { LogOut } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useEffect } from "react";
@@ -40,7 +41,9 @@ export function SetupShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-dvh bg-ink-25">
       <header className="sticky top-0 z-20 border-b border-ink-100 bg-white/90 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-3xl items-center justify-between px-4 sm:px-6">
-          <Logo subtitle={t("subtitle")} />
+          <Link href="/" aria-label="CareSaath home" className="transition-opacity hover:opacity-85">
+            <Logo subtitle={t("subtitle")} />
+          </Link>
           <div className="flex items-center gap-2">
             <LanguageToggle onChange={(l) => meApi.update({ preferredLanguage: l === "ur" ? "UR" : "EN" }).catch(() => undefined)} />
             <Button variant="ghost" size="sm" onClick={signOut}>

@@ -5,6 +5,7 @@ import {
   Injectable,
   Module,
   NotFoundException,
+  Optional,
   Param,
   ParseUUIDPipe,
   Post,
@@ -20,6 +21,8 @@ import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { Paginated, paginate } from '../common/dto/pagination.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
+import { RedisService } from '../common/redis/redis.module.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
 
 export class ListCustomersQueryDto {
   @ApiPropertyOptional({ example: 'uuid', description: 'Filter by exact user id' })
@@ -85,7 +88,22 @@ export class AdminCustomersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    @Optional() private readonly redis?: RedisService,
+    @Optional() private readonly realtime?: RealtimeService,
   ) {}
+
+  private async invalidateUserSessions(userId: string, status?: UserStatus): Promise<void> {
+    const client = (this.redis as { client?: { set?: (...a: unknown[]) => Promise<unknown>; del?: (...a: unknown[]) => Promise<unknown> } } | undefined)?.client;
+    if (client && typeof client.set === 'function') {
+      await client.set(`user:revoked_before:${userId}`, String(Date.now()), 'EX', 7 * 24 * 3600).catch(() => undefined);
+      if (status) {
+        await client.set(`user:status:${userId}`, status, 'EX', 60).catch(() => undefined);
+      } else if (typeof client.del === 'function') {
+        await client.del(`user:status:${userId}`).catch(() => undefined);
+      }
+    }
+    this.realtime?.disconnectUser(userId);
+  }
 
   async list(query: ListCustomersQueryDto, defaultRole: UserRole | null = UserRole.CUSTOMER): Promise<Paginated<unknown>> {
     const role = query.role ?? (defaultRole === null ? undefined : defaultRole);
@@ -162,6 +180,7 @@ export class AdminCustomersService {
       where: { id },
       data: { status: UserStatus.DEACTIVATED },
     });
+    await this.invalidateUserSessions(id, UserStatus.DEACTIVATED);
     await this.audit.log({
       actorId: admin.sub,
       action: 'customer.deactivated',
@@ -178,6 +197,7 @@ export class AdminCustomersService {
       where: { id },
       data: { status: UserStatus.SUSPENDED },
     });
+    await this.invalidateUserSessions(id, UserStatus.SUSPENDED);
     await this.audit.log({
       actorId: admin.sub,
       action: 'user.suspended',
@@ -191,6 +211,10 @@ export class AdminCustomersService {
   async reactivate(admin: AuthUser, id: string) {
     await this.load(id);
     await this.prisma.user.update({ where: { id }, data: { status: UserStatus.ACTIVE } });
+    const client = (this.redis as { client?: { set?: (...a: unknown[]) => Promise<unknown> } } | undefined)?.client;
+    if (client && typeof client.set === 'function') {
+      await client.set(`user:status:${id}`, UserStatus.ACTIVE, 'EX', 60).catch(() => undefined);
+    }
     await this.audit.log({
       actorId: admin.sub,
       action: 'customer.reactivated',
@@ -202,6 +226,7 @@ export class AdminCustomersService {
 
   async revokeSessions(admin: AuthUser, id: string) {
     const user = await this.load(id);
+    await this.invalidateUserSessions(id);
     await this.audit.log({
       actorId: admin.sub,
       action: 'user.sessions_revoked',

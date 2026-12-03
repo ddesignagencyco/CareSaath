@@ -188,6 +188,10 @@ export class BookingExpiryService implements OnModuleInit, OnModuleDestroy {
     let count = 0;
     for (const visit of overdue) {
       const outcome = await this.prisma.$transaction(async (tx) => {
+        if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+          await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
+            .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`visit:${visit.id}`}))`;
+        }
         const res = await tx.visit.updateMany({
           where: { id: visit.id, status: VisitStatus.CONFIRMED },
           data: { status: VisitStatus.CANCELLED },

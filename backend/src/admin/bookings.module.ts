@@ -1,11 +1,15 @@
 import {
+  BadRequestException,
+  Body,
   Controller,
   Get,
   Injectable,
   Module,
   NotFoundException,
+  Optional,
   Param,
   ParseUUIDPipe,
+  Post,
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
@@ -17,14 +21,31 @@ import {
   IsIn,
   IsInt,
   IsOptional,
+  IsString,
   IsUUID,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 import { BookingStatus, Prisma, UserRole, VisitStatus } from '../generated/prisma/client.js';
+import { AuditService } from '../common/audit/audit.module.js';
+import { decryptMaybe, deriveKey } from '../common/crypto/field-encryption.js';
+import type { AuthUser } from '../common/decorators/current-user.decorator.js';
+import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { Paginated, paginate } from '../common/dto/pagination.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
+import { RealtimeService } from '../realtime/realtime.service.js';
+
+const MEDICAL_KEY = deriveKey('MEDICAL_ENCRYPTION_KEY', process.env['MEDICAL_DATA_KEY'] ?? 'caresaath-dev-medical-key');
+
+export class ForceCancelVisitDto {
+  @ApiPropertyOptional({ example: 'Caregiver unresponsive after going en-route' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
 
 export class ListAdminBookingsQueryDto {
   @ApiPropertyOptional({ enum: BookingStatus })
@@ -311,7 +332,11 @@ const ADMIN_VISIT_DETAIL_INCLUDE = {
  */
 @Injectable()
 export class AdminBookingsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly audit?: AuditService,
+    @Optional() private readonly realtime?: RealtimeService,
+  ) {}
 
   async listBookings(query: ListAdminBookingsQueryDto): Promise<Paginated<unknown>> {
     const where: Prisma.BookingWhereInput = {
@@ -341,7 +366,15 @@ export class AdminBookingsService {
     if (!booking) {
       throw new NotFoundException('Booking not found');
     }
-    return booking;
+    return {
+      ...booking,
+      patient: booking.patient
+        ? {
+            ...booking.patient,
+            medicalContext: decryptMaybe(booking.patient.medicalContext, MEDICAL_KEY),
+          }
+        : booking.patient,
+    };
   }
 
   async listVisits(query: ListAdminVisitsQueryDto): Promise<Paginated<unknown>> {
@@ -374,7 +407,86 @@ export class AdminBookingsService {
     if (!visit) {
       throw new NotFoundException('Visit not found');
     }
-    return visit;
+    return {
+      ...visit,
+      booking: visit.booking
+        ? {
+            ...visit.booking,
+            patient: visit.booking.patient
+              ? {
+                  ...visit.booking.patient,
+                  medicalContext: decryptMaybe(visit.booking.patient.medicalContext, MEDICAL_KEY),
+                }
+              : visit.booking.patient,
+          }
+        : visit.booking,
+    };
+  }
+
+  /** Force-cancel a stuck live/open visit (EN_ROUTE..CHECKED_OUT/CONFIRMED) so both parties are unblocked. */
+  async forceCancelVisit(admin: AuthUser, id: string, dto: ForceCancelVisitDto) {
+    const visit = await this.prisma.visit.findUnique({
+      where: { id },
+      include: {
+        booking: {
+          select: {
+            id: true,
+            customerId: true,
+            caregiverId: true,
+            status: true,
+            caregiver: { select: { userId: true } },
+          },
+        },
+      },
+    });
+    if (!visit) {
+      throw new NotFoundException('Visit not found');
+    }
+    if (visit.status === VisitStatus.COMPLETED || visit.status === VisitStatus.CANCELLED || visit.status === VisitStatus.DECLINED) {
+      throw new BadRequestException(`Cannot force-cancel a visit in ${visit.status} state`);
+    }
+    const reason = dto.reason?.trim() || 'Force-cancelled by admin operator';
+    await this.prisma.$transaction(async (tx) => {
+      await tx.visit.update({ where: { id }, data: { status: VisitStatus.CANCELLED } });
+      await tx.visitStatusHistory.create({
+        data: { visitId: id, fromStatus: visit.status, toStatus: VisitStatus.CANCELLED, actorId: admin.sub },
+      });
+      const openCount = await tx.visit.count({
+        where: {
+          bookingId: visit.bookingId,
+          status: { in: [VisitStatus.REQUESTED, VisitStatus.CONFIRMED, VisitStatus.EN_ROUTE, VisitStatus.CHECKED_IN, VisitStatus.IN_PROGRESS, VisitStatus.CHECKED_OUT] },
+        },
+      });
+      if (openCount === 0) {
+        const completedCount = await tx.visit.count({
+          where: { bookingId: visit.bookingId, status: VisitStatus.COMPLETED },
+        });
+        await tx.booking.update({
+          where: { id: visit.bookingId },
+          data:
+            completedCount > 0
+              ? { status: BookingStatus.COMPLETED }
+              : {
+                  status: BookingStatus.CANCELLED,
+                  cancelledAt: new Date(),
+                  cancelledById: admin.sub,
+                  cancelReason: reason,
+                },
+        });
+      }
+    });
+    await this.audit?.log({
+      actorId: admin.sub,
+      action: 'visit.force_cancelled',
+      entityType: 'Visit',
+      entityId: id,
+      metadata: { fromStatus: visit.status, bookingId: visit.bookingId, reason },
+    });
+    this.realtime?.entityUpdated(
+      { users: [visit.booking.customerId, visit.booking.caregiver.userId], roles: [UserRole.ADMIN] },
+      { type: 'visit', id, action: 'cancelled', status: VisitStatus.CANCELLED, data: { bookingId: visit.bookingId } },
+    );
+    return this.getVisit(id);
   }
 }
 
@@ -427,6 +539,19 @@ export class AdminVisitsController {
   })
   get(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.getVisit(id);
+  }
+
+  @Post(':id/force-cancel')
+  @ApiOperation({
+    summary: 'Force-cancel a stuck visit',
+    description: 'Releases both customer and caregiver locks on an abandoned or stuck visit.',
+  })
+  forceCancel(
+    @CurrentUser() admin: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ForceCancelVisitDto,
+  ) {
+    return this.service.forceCancelVisit(admin, id, dto);
   }
 }
 

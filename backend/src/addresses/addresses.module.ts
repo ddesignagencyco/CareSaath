@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   ConflictException,
   Controller,
@@ -48,6 +49,17 @@ export class AddressDto {
   longitude!: string;
 }
 
+function assertValidLatLng(latStr: string, lngStr: string): void {
+  const lat = Number(latStr);
+  const lng = Number(lngStr);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+    throw new BadRequestException('Latitude must be between -90 and 90');
+  }
+  if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+    throw new BadRequestException('Longitude must be between -180 and 180');
+  }
+}
+
 @Injectable()
 export class AddressesService {
   constructor(
@@ -73,6 +85,7 @@ export class AddressesService {
   }
 
   async create(user: AuthUser, dto: AddressDto) {
+    assertValidLatLng(dto.latitude, dto.longitude);
     const created = await this.prisma.address.create({
       data: {
         userId: user.sub,
@@ -93,6 +106,7 @@ export class AddressesService {
   }
 
   async update(user: AuthUser, id: string, dto: AddressDto) {
+    assertValidLatLng(dto.latitude, dto.longitude);
     await this.get(user, id);
     const updated = await this.prisma.address.update({
       where: { id },

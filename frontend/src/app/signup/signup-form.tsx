@@ -4,11 +4,13 @@ import clsx from "clsx";
 import { BadgeCheck, MapPinned, Siren } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { setSessionRole } from "@shared/api/session";
 import { LoginScreen } from "@shared/auth/login-screen";
+import { useRedirectSignedIn } from "@shared/auth/use-redirect-signed-in";
 import { makeRequestOtp, tokensFromOtp } from "@shared/auth/firebase-otp";
-import { storeTokens as caregiverStoreTokens } from "@/features/caregiver/lib/auth";
+import { meApi as caregiverMe } from "@/features/caregiver/lib/api/caregiver";
+import { homeFor, storeTokens as caregiverStoreTokens } from "@/features/caregiver/lib/auth";
 import { authApi } from "@/features/customer/lib/api/customer";
 import { session as customerSession } from "@/features/customer/lib/api/session";
 import { clearSession } from "@/features/customer/lib/auth";
@@ -35,6 +37,19 @@ const ROLES = [
 export function SignupForm({ initialRole }: { initialRole: "customer" | "caregiver" }) {
   const router = useRouter();
   const [role, setRole] = useState<"customer" | "caregiver">(initialRole);
+  const resolveCaregiverHome = useCallback(() => caregiverMe.get().then(homeFor), []);
+  const { checking } = useRedirectSignedIn({ resolveCaregiverHome });
+
+  if (checking) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-canvas px-4">
+        <div className="flex items-center gap-3 rounded-2xl border border-ink-100 bg-white px-5 py-3.5 text-sm font-semibold text-ink-600 shadow-card">
+          <span className="size-4 animate-spin rounded-full border-2 border-brand-600 border-t-transparent" aria-hidden />
+          Checking session…
+        </div>
+      </div>
+    );
+  }
 
   // Switching the tab also updates ?role= in the URL (shareable / survives refresh),
   // without a navigation/re-render — the local state drives the UI.

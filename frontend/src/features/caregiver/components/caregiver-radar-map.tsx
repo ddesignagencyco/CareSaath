@@ -1,10 +1,14 @@
 "use client";
 
-import { Crosshair, Radio } from "lucide-react";
+import { Crosshair } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type * as Leaflet from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { formatCompactMoney } from "@shared/lib/format";
+import { attachMapTiles } from "@shared/ui/map-tiles";
+
+function formatPinPkr(paisa: number): string {
+  return `PKR ${Math.round(paisa / 100).toLocaleString("en-PK")}`;
+}
 
 export interface CaregiverMapPin {
   id: string;
@@ -28,20 +32,21 @@ interface CaregiverRadarMapProps {
   className?: string;
 }
 
-const PIN_COLOR: Record<CaregiverMapPin["kind"], { bg: string; dot: string }> = {
-  urgent: { bg: "#b45309", dot: "#f59e0b" },
-  scheduled: { bg: "#0f766e", dot: "#10b981" },
-  regular: { bg: "#1d4ed8", dot: "#3b82f6" },
-  direct: { bg: "#334155", dot: "#64748b" },
+const PIN_COLOR: Record<CaregiverMapPin["kind"], { dot: string; ring: string }> = {
+  urgent: { dot: "#f59e0b", ring: "#fef3c7" },
+  scheduled: { dot: "#10b981", ring: "#d1fae5" },
+  regular: { dot: "#3b82f6", ring: "#dbeafe" },
+  direct: { dot: "#64748b", ring: "#e2e8f0" },
 };
 
 function makeSelfIcon(L: typeof Leaflet, label: string) {
   const safe = label.replace(/[<>&"']/g, "");
   return L.divIcon({
     className: "caresaath-cg-self-pin",
-    html: `<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);pointer-events:none;">
-      <div style="background:#0f172a;color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:9999px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.28);margin-bottom:4px;border:1.5px solid #fff;">${safe}</div>
-      <div style="width:16px;height:16px;border-radius:9999px;background:#0f172a;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.35);"></div>
+    html: `<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-50%);pointer-events:none;" title="${safe}">
+      <div style="width:26px;height:26px;border-radius:9999px;background:rgba(16,185,129,0.22);display:flex;align-items:center;justify-content:center;">
+        <div style="width:14px;height:14px;border-radius:9999px;background:#0b5d4b;border:2.5px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.3);"></div>
+      </div>
     </div>`,
     iconSize: [0, 0],
     iconAnchor: [0, 0],
@@ -49,16 +54,16 @@ function makeSelfIcon(L: typeof Leaflet, label: string) {
 }
 
 function makeRequestIcon(L: typeof Leaflet, pin: CaregiverMapPin, selected: boolean) {
-  const safeName = (pin.title || "Patient").split(" ")[0]!.replace(/[<>&"']/g, "");
-  const price = formatCompactMoney(pin.offeredRate);
+  const price = formatPinPkr(pin.offeredRate);
   const colors = PIN_COLOR[pin.kind];
-  const prefix = pin.kind === "urgent" ? "Urgent · " : pin.kind === "regular" ? "Regular · " : "";
-  const ring = selected ? "box-shadow:0 0 0 3px #14b8a6,0 4px 12px rgba(0,0,0,0.35);" : "box-shadow:0 3px 10px rgba(0,0,0,0.28);";
+  const pillStyle = selected
+    ? "border:2px solid #0b5d4b;box-shadow:0 4px 14px rgba(11,93,75,0.28);"
+    : "border:1px solid rgba(15,23,42,0.08);box-shadow:0 2px 10px rgba(0,0,0,0.18);";
   return L.divIcon({
     className: "caresaath-cg-req-pin",
     html: `<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);cursor:pointer;">
-      <div style="background:${colors.bg};color:#fff;font-size:11px;font-weight:700;padding:3px 9px;border-radius:9999px;white-space:nowrap;margin-bottom:4px;border:1.5px solid #fff;${ring}">${prefix}${safeName} · ${price}</div>
-      <div style="width:14px;height:14px;border-radius:9999px;background:${colors.dot};border:2.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);"></div>
+      <div style="background:#ffffff;color:#0f172a;font-size:11px;font-weight:700;padding:3px 9px;border-radius:9999px;white-space:nowrap;margin-bottom:5px;${pillStyle}">${price}</div>
+      <div style="width:12px;height:12px;border-radius:9999px;background:${colors.dot};border:2px solid #ffffff;box-shadow:0 2px 6px rgba(0,0,0,0.25);"></div>
     </div>`,
     iconSize: [0, 0],
     iconAnchor: [0, 0],
@@ -98,7 +103,7 @@ export function CaregiverRadarMap({
   useEffect(() => {
     let cancelled = false;
     let observer: ResizeObserver | null = null;
-    let fallbackTimer: number | null = null;
+    let cleanupTiles: (() => void) | null = null;
 
     async function init() {
       if (!containerRef.current || mapRef.current) return;
@@ -115,31 +120,7 @@ export function CaregiverRadarMap({
       });
       L.control.zoom({ position: "bottomleft" }).addTo(map);
 
-      let anyTileLoaded = false;
-      let fallbackAdded = false;
-      const addFallback = () => {
-        if (fallbackAdded || cancelled || !mapRef.current) return;
-        fallbackAdded = true;
-        const fb = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 });
-        fb.on("tileload", () => {
-          if (!cancelled) setTilesLoaded(true);
-        });
-        fb.addTo(map);
-      };
-
-      const primary = L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-        { maxZoom: 19 },
-      );
-      primary.on("tileload", () => {
-        anyTileLoaded = true;
-        if (!cancelled) setTilesLoaded(true);
-      });
-      primary.on("tileerror", addFallback);
-      primary.addTo(map);
-      fallbackTimer = window.setTimeout(() => {
-        if (!anyTileLoaded) addFallback();
-      }, 4000);
+      cleanupTiles = attachMapTiles(L, map, () => cancelled, () => setTilesLoaded(true));
 
       selfMarkerRef.current = L.marker([initial.caregiverLat, initial.caregiverLng], {
         icon: makeSelfIcon(L, initial.youLabel),
@@ -166,7 +147,7 @@ export function CaregiverRadarMap({
     void init();
     return () => {
       cancelled = true;
-      if (fallbackTimer) window.clearTimeout(fallbackTimer);
+      cleanupTiles?.();
       observer?.disconnect();
       mapRef.current?.remove();
       mapRef.current = null;
@@ -217,19 +198,18 @@ export function CaregiverRadarMap({
   };
 
   return (
-    <div className={`relative overflow-hidden rounded-2xl border border-ink-100 bg-ink-50 ${className ?? "h-64 sm:h-72"}`}>
+    <div className={`relative z-0 isolate overflow-hidden rounded-2xl border border-ink-200/80 bg-ink-50 shadow-xs ${className ?? "h-64 sm:h-[268px]"}`}>
       <div ref={containerRef} className="h-full w-full" />
 
       <div className="pointer-events-none absolute top-3 right-3 left-3 z-[400] flex flex-wrap items-center justify-between gap-2">
-        <span className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1 text-xs font-bold text-ink-900 shadow-card backdrop-blur-sm">
-          <Radio className="size-3.5 text-brand-600" />
+        <span className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-[#0F1F1B]/85 px-3 py-1.5 text-xs font-bold text-white shadow-card backdrop-blur-sm">
           {summaryLabel}
         </span>
         <button
           type="button"
           onClick={handleRecenter}
           aria-label={recenterLabel}
-          className="pointer-events-auto inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-xs font-semibold text-ink-700 shadow-card backdrop-blur-sm hover:text-brand-700"
+          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg bg-white/95 px-3 py-1.5 text-xs font-bold text-ink-800 shadow-card backdrop-blur-sm hover:text-brand-700"
         >
           <Crosshair className="size-3.5" />
           {recenterLabel}

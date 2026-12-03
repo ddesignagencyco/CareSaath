@@ -4,6 +4,7 @@
 
 import clsx from "clsx";
 import { ArrowLeft, ArrowRight, CheckCircle2, Lock, Smartphone } from "lucide-react";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { useApiErrorText } from "../api/use-action";
@@ -69,7 +70,9 @@ function Hero({ product, headline, features, heroFooter }: Pick<LoginScreenProps
       <div className="pointer-events-none absolute -top-32 -end-24 size-[28rem] rounded-full bg-brand-400/30 blur-3xl" aria-hidden />
       <div className="pointer-events-none absolute -bottom-40 -start-24 size-[26rem] rounded-full bg-accent-500/25 blur-3xl" aria-hidden />
 
-      <Logo inverted subtitle={product} className="relative" />
+      <Link href="/" aria-label="CareSaath home" className="relative inline-block w-fit transition-opacity hover:opacity-85">
+        <Logo inverted subtitle={product} />
+      </Link>
 
       <div className="relative my-auto max-w-lg py-8">
         <h1 className="text-4xl leading-[1.1] font-extrabold tracking-tight xl:text-[2.75rem]">
@@ -202,7 +205,9 @@ export function LoginScreen(props: LoginScreenProps) {
 
       <div className="flex min-h-0 flex-col overflow-y-auto px-4 py-6 sm:px-8 lg:px-12">
         <div className="flex items-center justify-between gap-3">
-          <Logo subtitle={props.product} className="lg:invisible" />
+          <Link href="/" aria-label="CareSaath home" className="lg:invisible">
+            <Logo subtitle={props.product} />
+          </Link>
           {props.topRight}
         </div>
 

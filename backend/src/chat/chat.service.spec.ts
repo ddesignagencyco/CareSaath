@@ -242,7 +242,8 @@ describe('ChatService', () => {
     });
 
     it('stores a chunk idempotently by index and reports received bytes', async () => {
-      const { service, redis } = makeService();
+      const { service, prisma, redis } = makeService();
+      prisma.booking.findFirst.mockResolvedValue(booking);
       redis.client.get.mockResolvedValue(
         JSON.stringify({ bookingId: 'b-1', userId: 'u-cust', filename: 'note.webm', mimeType: 'audio/webm', totalBytes: 6 }),
       );

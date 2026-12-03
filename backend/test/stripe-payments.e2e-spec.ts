@@ -151,7 +151,7 @@ describe.skipIf(!process.env['STRIPE_SECRET_KEY']?.startsWith('sk_test_'))(
       expect(session.currency).toBe('pkr');
       expect(session.amount_total).toBe(150000);
       expect(session.metadata?.['paymentId']).toBe(paymentId);
-    });
+    }, 15_000);
 
     it('rejects a webhook with a bad signature and leaves the payment pending', async () => {
       const { payload } = signedEvent('checkout.session.completed', { id: sessionId });
@@ -217,6 +217,6 @@ describe.skipIf(!process.env['STRIPE_SECRET_KEY']?.startsWith('sk_test_'))(
 
       const session = await stripe.checkout.sessions.retrieve(started.body.payment.gatewayRef);
       expect(session.status).toBe('expired');
-    });
+    }, 15_000);
   },
 );

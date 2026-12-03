@@ -1,11 +1,12 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { serverNowMs } from "../api/http";
 
 /**
- * Current time, re-rendering every `intervalMs`. Returns 0 during server
- * prerender (Next 16 rejects Date.now() there), so callers treat 0 as
- * "unknown" and render a neutral fallback.
+ * Current server-calibrated time, re-rendering every `intervalMs`. Returns 0
+ * during server prerender (Next 16 rejects clock reads there), so callers treat
+ * 0 as "unknown" and render a neutral fallback.
  */
 export function useNow(intervalMs = 1000): number {
   return useSyncExternalStore(
@@ -13,7 +14,7 @@ export function useNow(intervalMs = 1000): number {
       const id = setInterval(onChange, intervalMs);
       return () => clearInterval(id);
     },
-    () => Math.floor(Date.now() / intervalMs) * intervalMs,
+    () => Math.floor(serverNowMs() / intervalMs) * intervalMs,
     () => 0,
   );
 }

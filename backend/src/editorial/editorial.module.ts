@@ -27,7 +27,17 @@ export class UpdateEditorialPageDto {
 
   @ApiProperty({ example: '<h2>Our Mission</h2><p>CareSaath provides verified in-home medical care...</p>', description: 'Page HTML or rich text content' })
   @IsString()
+  @MaxLength(100_000)
   content!: string;
+}
+
+/** Strip dangerous active content (scripts, iframes, SVG, event handlers, javascript:/data: URIs). */
+export function sanitizeEditorialHtml(raw: string): string {
+  return raw
+    .replace(/<(script|iframe|object|embed|svg|math|style|link|meta|form)\b[\s\S]*?>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|iframe|object|embed|svg|math|style|link|meta|form)\b[^>]*\/?>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src|xlink:href|formaction)\s*=\s*(["']?)\s*(javascript:|vbscript:|data:(?!image\/(?:png|jpeg|webp);base64))/gi, '$1=$2#removed-');
 }
 
 export class UpdateContactInfoDto {
@@ -243,7 +253,7 @@ export class EditorialService {
     const key = `editorial.page.${slug}`;
     const defaultData = DEFAULT_PAGES[slug] ?? { title: slug, content: '' };
     const title = dto.title || defaultData.title;
-    const data = { title, content: dto.content };
+    const data = { title, content: sanitizeEditorialHtml(dto.content) };
     await this.prisma.platformConfig.upsert({
       where: { key },
       update: { value: data },

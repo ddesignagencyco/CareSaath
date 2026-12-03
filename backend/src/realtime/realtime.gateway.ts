@@ -102,6 +102,9 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
       data.userId = user.id;
       data.role = user.role;
       await client.join([userRoom(user.id), roleRoom(user.role)]);
+      if (client.connected === false) {
+        return;
+      }
 
       const expiresInMs = payload.exp ? payload.exp * 1000 - Date.now() : null;
       if (expiresInMs !== null) {
@@ -306,17 +309,21 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   @SubscribeMessage('chat:typing')
   async handleChatTyping(
     @ConnectedSocket() client: Socket,
-    @MessageBody() body: { bookingId: string; isTyping: boolean },
+    @MessageBody() body: { bookingId?: string; isTyping?: boolean },
   ): Promise<void> {
-    const userId = (client.data as SocketData).userId;
-    if (!userId) return;
-    const otherUserId = await this.otherBookingParticipant(body.bookingId, userId);
-    if (!otherUserId) return;
-    this.realtime.emit({ users: [otherUserId] }, 'chat:typing', {
-      bookingId: body.bookingId,
-      userId,
-      isTyping: body.isTyping,
-    });
+    try {
+      const userId = (client.data as SocketData).userId;
+      if (!userId || typeof body?.bookingId !== 'string' || !body.bookingId) return;
+      const otherUserId = await this.otherBookingParticipant(body.bookingId, userId);
+      if (!otherUserId) return;
+      this.realtime.emit({ users: [otherUserId] }, 'chat:typing', {
+        bookingId: body.bookingId,
+        userId,
+        isTyping: Boolean(body.isTyping),
+      });
+    } catch {
+      // Ignore malformed typing indicator payloads.
+    }
   }
 
   /** The booking's other participant (customer<->caregiver), only while the booking is CONFIRMED. */

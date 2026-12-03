@@ -171,6 +171,8 @@ export class ChatService {
    */
   private pushMessageToRecipient(
     recipientId: string,
+    recipientRole: UserRole,
+    senderUserId: string,
     message: { id: string; body: string | null; type: ChatMessageType },
     bookingId: string,
   ): void {
@@ -181,12 +183,13 @@ export class ChatService {
           [ChatMessageType.VOICE]: 'Voice message',
           [ChatMessageType.FILE]: 'Document',
         }[message.type];
+    const scope = recipientRole === UserRole.CAREGIVER ? 'caregiver' : 'customer';
     const payload = {
       id: message.id,
       event: 'chat.message.new',
       title: 'New message',
       body: preview || 'New message',
-      data: { bookingId, messageId: message.id, url: `/messages?booking=${bookingId}` },
+      data: { bookingId, messageId: message.id, url: `/${scope}/messages/${senderUserId}` },
     };
     void this.nativePush?.sendToUser(recipientId, payload, { ttlSeconds: 3600 });
     void this.webPush?.sendToUser(recipientId, payload);
@@ -340,6 +343,7 @@ export class ChatService {
       metadata: { bookingId },
     });
     const recipientId = user.sub === booking.customerId ? booking.caregiver.userId : booking.customerId;
+    const recipientRole = user.sub === booking.customerId ? UserRole.CAREGIVER : UserRole.CUSTOMER;
     this.realtime?.entityUpdated(
       { users: [recipientId] },
       {
@@ -349,7 +353,7 @@ export class ChatService {
         data: { bookingId, senderId: user.sub, body: message.body, type: message.type, replyToId: message.replyToId },
       },
     );
-    this.pushMessageToRecipient(recipientId, message, bookingId);
+    this.pushMessageToRecipient(recipientId, recipientRole, user.sub, message, bookingId);
     return this.present(message);
   }
 
@@ -375,19 +379,23 @@ export class ChatService {
         take: query.limit,
         include: this.messageInclude(),
       }),
-      Promise.resolve(
-        this.prisma.callLog.findMany({
-          where: { visit: { bookingId: booking.id } },
-          include: { visit: { select: { bookingId: true } } },
-          orderBy: { startedAt: 'desc' },
-        }),
-      ).catch(() => []),
+      query.page === 1
+        ? Promise.resolve(
+            this.prisma.callLog.findMany({
+              where: { visit: { bookingId: booking.id } },
+              include: { visit: { select: { bookingId: true } } },
+              orderBy: { startedAt: 'desc' },
+              take: query.limit,
+            }),
+          ).catch(() => [])
+        : Promise.resolve([]),
     ]);
     const callRows: Array<Parameters<ChatService['presentCall']>[0]> = calls ?? [];
     const messages = await Promise.all(items.map((item) => this.present(item)));
     const merged = [...messages, ...callRows.map((call) => this.presentCall(call))];
     merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    return paginate(merged, query.page, query.limit, total + callRows.length);
+    const sliced = merged.slice(0, query.limit);
+    return paginate(sliced, query.page, query.limit, total + callRows.length);
   }
 
   /**
@@ -452,7 +460,7 @@ export class ChatService {
       const recipientId = user.sub === booking.customerId ? booking.caregiver.userId : booking.customerId;
       this.realtime?.entityUpdated(
         { users: [recipientId] },
-        { type: 'chat_message', id: recipientId, action: 'read', data: { readerUserId: user.sub } },
+        { type: 'chat_message', id: bookingId, action: 'read', data: { bookingId, readerUserId: user.sub } },
       );
     }
     return { updated: result.count };
@@ -469,7 +477,7 @@ export class ChatService {
       const recipientId = user.sub === booking.customerId ? booking.caregiver.userId : booking.customerId;
       this.realtime?.entityUpdated(
         { users: [recipientId] },
-        { type: 'chat_message', id: recipientId, action: 'read', data: { readerUserId: user.sub } },
+        { type: 'chat_message', id: messageId, action: 'read', data: { bookingId, readerUserId: user.sub } },
       );
     }
     return { updated: result.count };
@@ -628,19 +636,23 @@ export class ChatService {
         take: query.limit,
         include: this.messageInclude(),
       }),
-      Promise.resolve(
-        this.prisma.callLog.findMany({
-          where: { visit: { bookingId: { in: bookingIds } } },
-          include: { visit: { select: { bookingId: true } } },
-          orderBy: { startedAt: 'desc' },
-        }),
-      ).catch(() => []),
+      query.page === 1
+        ? Promise.resolve(
+            this.prisma.callLog.findMany({
+              where: { visit: { bookingId: { in: bookingIds } } },
+              include: { visit: { select: { bookingId: true } } },
+              orderBy: { startedAt: 'desc' },
+              take: query.limit,
+            }),
+          ).catch(() => [])
+        : Promise.resolve([]),
     ]);
     const callRows: Array<Parameters<ChatService['presentCall']>[0]> = calls ?? [];
     const messages = await Promise.all(items.map((item) => this.present(item)));
     const merged = [...messages, ...callRows.map((call) => this.presentCall(call))];
     merged.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    return paginate(merged, query.page, query.limit, total + callRows.length);
+    const sliced = merged.slice(0, query.limit);
+    return paginate(sliced, query.page, query.limit, total + callRows.length);
   }
 
   /** Marks everything from the counterpart, on every booking of the pair, as read. */
@@ -656,9 +668,10 @@ export class ChatService {
     // Tell the sender (the counterpart) their messages were just read, so their open thread's
     // read ticks turn live instead of only updating on the next refetch/reload.
     if (result.count > 0) {
+      const bookingId = bookings.find((b) => b.status === BookingStatus.CONFIRMED)?.id ?? bookings[0]!.id;
       this.realtime?.entityUpdated(
         { users: [counterpartUserId] },
-        { type: 'chat_message', id: counterpartUserId, action: 'read', data: { readerUserId: user.sub } },
+        { type: 'chat_message', id: bookingId, action: 'read', data: { bookingId, bookingIds: bookings.map((b) => b.id), readerUserId: user.sub } },
       );
     }
     return { updated: result.count };
@@ -738,27 +751,39 @@ export class ChatService {
     index: number,
     chunk: Buffer,
   ): Promise<{ receivedBytes: number; totalBytes: number }> {
+    if (!Number.isInteger(index) || index < 0 || index > 256) {
+      throw new BadRequestException('Invalid chunk index');
+    }
+    if (!chunk || chunk.length === 0) {
+      throw new BadRequestException('Chunk payload cannot be empty');
+    }
+    const booking = await this.bookingForParty(user, bookingId);
+    this.assertBookingWritable(booking);
     const meta = await this.loadUploadMeta(uploadId, user, bookingId);
     const redis = this.requireRedis();
+    const chunks = (await redis.client.hgetall(this.uploadChunksKey(uploadId))) ?? {};
+    let existingBytes = 0;
+    for (const b64 of Object.values(chunks)) {
+      existingBytes += Buffer.byteLength(b64, 'base64');
+    }
+    const existingChunkB64 = chunks[String(index)];
+    const existingChunkLen = existingChunkB64 ? Buffer.byteLength(existingChunkB64, 'base64') : 0;
+    const projectedBytes = existingBytes - existingChunkLen + chunk.length;
+    if (projectedBytes > meta.totalBytes || projectedBytes > 25 * 1024 * 1024) {
+      throw new BadRequestException('Uploaded chunks exceed declared file size');
+    }
     await redis.client.hset(this.uploadChunksKey(uploadId), String(index), chunk.toString('base64'));
     await redis.client.expire(this.uploadChunksKey(uploadId), CHAT_UPLOAD_SESSION_TTL_SECONDS);
-    const receivedBytes = await this.sumChunkBytes(uploadId);
-    return { receivedBytes, totalBytes: meta.totalBytes };
-  }
-
-  private async sumChunkBytes(uploadId: string): Promise<number> {
-    const redis = this.requireRedis();
-    const chunks = await redis.client.hgetall(this.uploadChunksKey(uploadId));
-    return Object.values(chunks).reduce((sum, b64) => sum + Buffer.byteLength(b64, 'base64'), 0);
+    return { receivedBytes: projectedBytes, totalBytes: meta.totalBytes };
   }
 
   /** Progress + which chunk indexes already arrived, so a reconnecting client knows what's left to send. */
   async uploadProgress(user: AuthUser, bookingId: string, uploadId: string) {
     const meta = await this.loadUploadMeta(uploadId, user, bookingId);
     const redis = this.requireRedis();
-    const chunks = await redis.client.hgetall(this.uploadChunksKey(uploadId));
+    const chunks = (await redis.client.hgetall(this.uploadChunksKey(uploadId))) ?? {};
     const receivedIndexes = Object.keys(chunks).map(Number).sort((a, b) => a - b);
-    const receivedBytes = await this.sumChunkBytes(uploadId);
+    const receivedBytes = Object.values(chunks).reduce((sum, b64) => sum + Buffer.byteLength(b64, 'base64'), 0);
     return { receivedBytes, totalBytes: meta.totalBytes, receivedIndexes };
   }
 
@@ -823,6 +848,7 @@ export class ChatService {
       metadata: { bookingId, type: message.type, sizeBytes: stored.sizeBytes },
     });
     const recipientId = user.sub === booking.customerId ? booking.caregiver.userId : booking.customerId;
+    const recipientRole = user.sub === booking.customerId ? UserRole.CAREGIVER : UserRole.CUSTOMER;
     this.realtime?.entityUpdated(
       { users: [recipientId] },
       {
@@ -832,7 +858,7 @@ export class ChatService {
         data: { bookingId, senderId: user.sub, type: message.type, replyToId: message.replyToId },
       },
     );
-    this.pushMessageToRecipient(recipientId, message, bookingId);
+    this.pushMessageToRecipient(recipientId, recipientRole, user.sub, message, bookingId);
     return this.present(message);
   }
 }
@@ -858,6 +884,7 @@ export class ChatController {
   }
 
   @Post()
+  @Roles(UserRole.CUSTOMER, UserRole.CAREGIVER)
   @ApiOperation({
     summary: 'Send a chat message',
     description: "Sends a message on this booking's chat thread; the other party is notified live. Read-only once the booking is not CONFIRMED (not yet confirmed, or completed/cancelled/declined).",
@@ -871,6 +898,7 @@ export class ChatController {
   }
 
   @Patch('read')
+  @Roles(UserRole.CUSTOMER, UserRole.CAREGIVER)
   @ApiOperation({
     summary: 'Mark messages as read',
     description: 'Marks every message from the other party on this booking as read.',
@@ -880,6 +908,7 @@ export class ChatController {
   }
 
   @Patch(':messageId/read')
+  @Roles(UserRole.CUSTOMER, UserRole.CAREGIVER)
   @ApiOperation({
     summary: 'Mark one message as read',
     description: 'Per-message read receipt, e.g. as each message scrolls into view.',
@@ -893,6 +922,7 @@ export class ChatController {
   }
 
   @Delete(':messageId')
+  @Roles(UserRole.CUSTOMER, UserRole.CAREGIVER)
   @HttpCode(200)
   @ApiOperation({
     summary: 'Delete one of my messages',
@@ -907,6 +937,7 @@ export class ChatController {
   }
 
   @Post(':messageId/reactions')
+  @Roles(UserRole.CUSTOMER, UserRole.CAREGIVER)
   @ApiOperation({
     summary: 'React to a message',
     description: 'Adds an emoji reaction; reacting again with the same emoji removes it.',
@@ -923,7 +954,7 @@ export class ChatController {
 
 @ApiTags('System & Notifications')
 @ApiBearerAuth()
-@Roles(UserRole.CUSTOMER, UserRole.CAREGIVER, UserRole.ADMIN)
+@Roles(UserRole.CUSTOMER, UserRole.CAREGIVER)
 @Controller('bookings/:bookingId/media/uploads')
 export class ChatUploadsController {
   constructor(private readonly chat: ChatService) {}
@@ -949,7 +980,7 @@ export class ChatUploadsController {
   progress(
     @CurrentUser() user: AuthUser,
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
-    @Param('uploadId') uploadId: string,
+    @Param('uploadId', ParseUUIDPipe) uploadId: string,
   ) {
     return this.chat.uploadProgress(user, bookingId, uploadId);
   }
@@ -971,10 +1002,13 @@ export class ChatUploadsController {
   putChunk(
     @CurrentUser() user: AuthUser,
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
-    @Param('uploadId') uploadId: string,
+    @Param('uploadId', ParseUUIDPipe) uploadId: string,
     @Param('index', ParseIntPipe) index: number,
-    @UploadedFile() file: { buffer: Buffer },
+    @UploadedFile() file: { buffer: Buffer } | undefined,
   ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('Chunk file is required');
+    }
     return this.chat.putChunk(user, bookingId, uploadId, index, file.buffer);
   }
 
@@ -986,7 +1020,7 @@ export class ChatUploadsController {
   complete(
     @CurrentUser() user: AuthUser,
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
-    @Param('uploadId') uploadId: string,
+    @Param('uploadId', ParseUUIDPipe) uploadId: string,
     @Body() dto: CompleteChatUploadDto,
   ) {
     return this.chat.completeUpload(user, bookingId, uploadId, dto);
@@ -1001,7 +1035,7 @@ export class ChatUploadsController {
   abort(
     @CurrentUser() user: AuthUser,
     @Param('bookingId', ParseUUIDPipe) bookingId: string,
-    @Param('uploadId') uploadId: string,
+    @Param('uploadId', ParseUUIDPipe) uploadId: string,
   ) {
     return this.chat.abortUpload(user, bookingId, uploadId);
   }

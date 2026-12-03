@@ -61,6 +61,79 @@ const CHAT_MEDIA_MIME_TYPES = [
 const AUDIO_VIDEO_EXTENSIONS = ['mp3', 'm4a', 'weba', 'webm', 'ogg', 'mp4'];
 const CHAT_MEDIA_MAX_BYTES = 25 * 1024 * 1024;
 
+function isSensitivePrefix(prefix: string): boolean {
+  return (
+    prefix.includes('/docs') ||
+    prefix.startsWith('docs') ||
+    prefix.includes('/prescriptions') ||
+    prefix.includes('/media')
+  );
+}
+
+function isPrivateKey(fileKey: string): boolean {
+  return fileKey.startsWith('priv/') || fileKey.includes('/priv/');
+}
+
+function assertValidMagicBytes(mimetype: string, buffer: Buffer): void {
+  const mime = mimetype.split(';')[0].trim();
+  if (buffer.length < 4) {
+    throw new BadRequestException('File contents do not match the declared file type');
+  }
+  const b0 = buffer[0];
+  const b1 = buffer[1];
+  const b2 = buffer[2];
+  const b3 = buffer[3];
+
+  if (mime === 'application/pdf') {
+    if (buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      throw new BadRequestException('Invalid PDF signature');
+    }
+    return;
+  }
+  if (mime === 'image/png') {
+    if (b0 !== 0x89 || b1 !== 0x50 || b2 !== 0x4e || b3 !== 0x47) {
+      throw new BadRequestException('Invalid PNG image signature');
+    }
+    return;
+  }
+  if (mime === 'image/jpeg') {
+    if (b0 !== 0xff || b1 !== 0xd8 || b2 !== 0xff) {
+      throw new BadRequestException('Invalid JPEG image signature');
+    }
+    return;
+  }
+  if (mime === 'image/webp') {
+    if (
+      buffer.length < 12 ||
+      buffer.subarray(0, 4).toString('ascii') !== 'RIFF' ||
+      buffer.subarray(8, 12).toString('ascii') !== 'WEBP'
+    ) {
+      throw new BadRequestException('Invalid WEBP image signature');
+    }
+    return;
+  }
+  // Audio/video: verify container signature or reject obvious script/executable spoofing.
+  const head = buffer.subarray(0, 32).toString('utf8').trimStart().toLowerCase();
+  if (head.startsWith('<script') || head.startsWith('<html') || head.startsWith('<!doctype') || (b0 === 0x4d && b1 === 0x5a)) {
+    throw new BadRequestException('Invalid media file signature');
+  }
+  if (mime === 'audio/ogg' && buffer.subarray(0, 4).toString('ascii') !== 'OggS') {
+    throw new BadRequestException('Invalid OGG audio signature');
+  }
+  if ((mime === 'audio/webm' || mime === 'video/webm') && !(b0 === 0x1a && b1 === 0x45 && b2 === 0xdf && b3 === 0xa3)) {
+    throw new BadRequestException('Invalid WebM media signature');
+  }
+  if ((mime === 'video/mp4' || mime === 'audio/mp4') && (buffer.length < 8 || buffer.subarray(4, 8).toString('ascii') !== 'ftyp')) {
+    throw new BadRequestException('Invalid MP4 media signature');
+  }
+  if (
+    mime === 'audio/mpeg' &&
+    !(buffer.subarray(0, 3).toString('ascii') === 'ID3' || (b0 === 0xff && (b1 & 0xe0) === 0xe0))
+  ) {
+    throw new BadRequestException('Invalid MP3 audio signature');
+  }
+}
+
 /**
  * File storage backed by Cloudinary (TRD §7). Images are uploaded as public
  * `image` resources and PDFs as public `raw` resources (public_id ends in
@@ -112,15 +185,14 @@ export class StorageService implements OnModuleInit {
     mimeType: string,
   ): Promise<StoredFile> {
     this.validateUpload(mimeType, buffer.length);
+    assertValidMagicBytes(mimeType, buffer);
     const isPdf = mimeType === 'application/pdf';
+    const isSensitive = isSensitivePrefix(prefix);
     const safeName = filename.replace(/[^\w.-]/g, '_');
-    // Raw resources keep their extension in the public_id, so make sure PDFs have one.
-    // Raw assets keep their extension in the public_id; for images Cloudinary treats a trailing
-    // extension as the delivery format, so it is dropped to keep the id and URL unambiguous.
     const baseName = isPdf
       ? safeName.toLowerCase().endsWith('.pdf') ? safeName : `${safeName}.pdf`
       : safeName.replace(/\.[A-Za-z0-9]+$/, '');
-    const publicId = `${prefix}/${Date.now()}-${baseName}`;
+    const publicId = `${isSensitive ? 'priv/' : ''}${prefix}/${Date.now()}-${baseName}`;
 
     if (!this.configured) {
       this.fallback.set(publicId, { buffer, mimeType });
@@ -132,6 +204,7 @@ export class StorageService implements OnModuleInit {
         {
           public_id: publicId,
           resource_type: isPdf ? 'raw' : 'image',
+          type: isSensitive ? 'authenticated' : 'upload',
           folder: this.folder,
           overwrite: false,
         },
@@ -168,34 +241,34 @@ export class StorageService implements OnModuleInit {
     if (!this.configured) {
       return `https://storage.local/${fileKey}?expires=${ttlSeconds}`;
     }
+    const deliveryType = isPrivateKey(fileKey) ? 'authenticated' : 'upload';
+    const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
     const resourceType = mimeType ? this.resourceTypeForMime(mimeType) : this.resourceTypeFor(fileKey);
     if (resourceType === 'raw') {
       return cloudinary.utils.private_download_url(fileKey, '', {
         resource_type: 'raw',
-        type: 'upload',
-        expires_at: Math.floor(Date.now() / 1000) + ttlSeconds,
+        type: deliveryType,
+        expires_at: expiresAt,
       });
     }
     if (resourceType === 'video') {
-      // Cloudinary serves both audio and video notes under the 'video' resource type.
-      // An explicit format keeps the delivered URL extensioned (`.m4a`/`.webm`),
-      // which some players need; the public_id itself has no extension.
       const format = mimeType
         ? ({ 'audio/mp4': 'm4a', 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3', 'video/mp4': 'mp4', 'video/webm': 'webm' } as Record<string, string>)[mimeType]
         : undefined;
       return cloudinary.url(fileKey, {
         resource_type: 'video',
-        type: 'upload',
+        type: deliveryType,
         secure: true,
+        ...(deliveryType === 'authenticated' ? { sign_url: true, expires_at: expiresAt } : {}),
         ...(format ? { format } : {}),
       });
     }
-    // Keys stored before extensions were stripped still end in one; it must be given as the format.
     const legacyExt = IMAGE_EXTENSIONS.find((ext) => fileKey.toLowerCase().endsWith(`.${ext}`));
     return cloudinary.url(fileKey, {
       resource_type: 'image',
-      type: 'upload',
+      type: deliveryType,
       secure: true,
+      ...(deliveryType === 'authenticated' ? { sign_url: true, expires_at: expiresAt } : {}),
       ...(legacyExt ? { format: legacyExt } : {}),
     });
   }
@@ -244,18 +317,18 @@ export class StorageService implements OnModuleInit {
     mimeType: string,
   ): Promise<StoredFile> {
     this.validateChatMediaUpload(mimeType, buffer.length);
+    assertValidMagicBytes(mimeType, buffer);
     const resourceType = this.resourceTypeForMime(mimeType);
     const isPdf = mimeType === 'application/pdf';
+    const isSensitive = isSensitivePrefix(prefix);
     const safeName = filename.replace(/[^\w.-]/g, '_');
-    // Raw/video resources keep their extension in the public_id (needed to infer
-    // the resource type back from the key alone); images drop it, same as `put`.
     const baseName =
       resourceType === 'image'
         ? safeName.replace(/\.[A-Za-z0-9]+$/, '')
         : isPdf
           ? (safeName.toLowerCase().endsWith('.pdf') ? safeName : `${safeName}.pdf`)
           : safeName;
-    const publicId = `${prefix}/${Date.now()}-${baseName}`;
+    const publicId = `${isSensitive ? 'priv/' : ''}${prefix}/${Date.now()}-${baseName}`;
 
     if (!this.configured) {
       this.fallback.set(publicId, { buffer, mimeType });
@@ -267,6 +340,7 @@ export class StorageService implements OnModuleInit {
         {
           public_id: publicId,
           resource_type: resourceType,
+          type: isSensitive ? 'authenticated' : 'upload',
           folder: this.folder,
           overwrite: false,
         },

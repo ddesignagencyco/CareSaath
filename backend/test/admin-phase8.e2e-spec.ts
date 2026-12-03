@@ -6,6 +6,8 @@ import { bearer, createTestApp, signAccessToken, uniquePhone } from './e2e-helpe
 import type { PrismaService } from '../src/common/prisma/prisma.service.js';
 import type { JwtService } from '@nestjs/jwt';
 
+const futureDay = (daysAhead: number) => new Date(Date.now() + daysAhead * 86_400_000).toISOString().slice(0, 10);
+
 describe('Admin: promos, disputes, analytics, reports, safety (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
@@ -132,8 +134,8 @@ describe('Admin: promos, disputes, analytics, reports, safety (e2e)', () => {
         patientId,
         caregiverId: caregiverProfileId,
         addressId,
-        startDate: '2026-03-02',
-        endDate: '2026-03-02',
+        startDate: futureDay(7),
+        endDate: futureDay(7),
         timeWindowStart: '09:00',
         timeWindowEnd: '11:00',
         promoCode: 'e2e8save10',
@@ -156,8 +158,8 @@ describe('Admin: promos, disputes, analytics, reports, safety (e2e)', () => {
         patientId,
         caregiverId: caregiverProfileId,
         addressId,
-        startDate: '2026-03-03',
-        endDate: '2026-03-03',
+        startDate: futureDay(8),
+        endDate: futureDay(8),
         timeWindowStart: '09:00',
         timeWindowEnd: '11:00',
         promoCode: 'NOPE',

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { effectiveEta, splitEta } from "./visit";
+import { effectiveEta, localDayKey, splitEta, visitStart } from "./visit";
+
+describe("Asia/Karachi visit calendar helpers", () => {
+  it("formats localDayKey and visitStart in PKT (UTC+5)", () => {
+    // 2026-10-22T20:30:00Z is already 2026-10-23 01:30 PKT
+    const lateUtc = new Date("2026-10-22T20:30:00.000Z").getTime();
+    expect(localDayKey(lateUtc)).toBe("2026-10-23");
+    expect(new Date(visitStart("2026-10-23", "09:00")).toISOString()).toBe("2026-10-23T04:00:00.000Z");
+  });
+});
 
 describe("effectiveEta", () => {
   const T0 = new Date("2026-01-01T10:00:00.000Z").getTime();

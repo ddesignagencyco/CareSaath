@@ -118,7 +118,9 @@ export function Sidebar({ onNavigate, collapsed = false, enabled = true }: { onN
   return (
     <nav className="flex h-full flex-col" aria-label={tNav("main")}>
       <div className={clsx("flex h-16 items-center", collapsed ? "justify-center" : "px-5")}>
-        {collapsed ? <LogoMark className="size-9" /> : <Logo subtitle={t("shell.logoSubtitle")} />}
+        <Link href="/" aria-label="CareSaath home" className="transition-opacity hover:opacity-85">
+          {collapsed ? <LogoMark className="size-9" /> : <Logo subtitle={t("shell.logoSubtitle")} />}
+        </Link>
       </div>
       <div className={clsx("flex-1 overflow-x-hidden overflow-y-auto pt-4 pb-6", collapsed ? "space-y-3 px-2" : "space-y-6 px-3")}>
         {groups.map((g, gi) => (

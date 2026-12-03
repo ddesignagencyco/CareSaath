@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { CheckCircle2, AlertTriangle, Info, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { createContext, useCallback, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 export type ToastKind = "success" | "error" | "info";
 interface Toast {
@@ -18,13 +18,27 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const tr = useTranslations("common.toast");
 
+  const timersRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
 
   const push = useCallback(
     (kind: ToastKind, message: string) => {
       const id = Date.now() + Math.random();
       setToasts((t) => [...t, { id, kind, message }]);
-      setTimeout(() => dismiss(id), 4500);
+      const timer = window.setTimeout(() => {
+        timersRef.current.delete(timer);
+        dismiss(id);
+      }, 4500);
+      timersRef.current.add(timer);
     },
     [dismiss],
   );

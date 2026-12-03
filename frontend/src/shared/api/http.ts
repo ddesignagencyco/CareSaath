@@ -17,6 +17,20 @@ export const API_ACCESS_KEY = process.env.NEXT_PUBLIC_API_ACCESS_KEY ?? "";
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v1";
 
+/** Server-minus-client clock offset (ms) calibrated from HTTP `Date` headers. */
+let serverClockOffsetMs = 0;
+function captureServerTime(dateHeader: string | null | undefined): void {
+  if (!dateHeader) return;
+  const serverMs = Date.parse(dateHeader);
+  if (!Number.isFinite(serverMs)) return;
+  const diff = serverMs - Date.now();
+  // Ignore small <2s network RTT deltas so timers don't jitter; apply real client clock skew.
+  serverClockOffsetMs = Math.abs(diff) > 2000 ? diff : 0;
+}
+export function serverNowMs(): number {
+  return Date.now() + serverClockOffsetMs;
+}
+
 /** Message used when the API can't be reached at all (translated in apiErrors). */
 export const NETWORK_ERROR = "Cannot reach the server. Check your connection.";
 
@@ -79,12 +93,14 @@ async function send(method: string, url: string, body?: unknown): Promise<Respon
     if (csrf) headers["X-CSRF-Token"] = csrf;
   }
   try {
-    return await fetch(url, {
+    const res = await fetch(url, {
       method,
       credentials: "include", // send & receive the httpOnly session cookies
       headers,
       body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
     });
+    captureServerTime(res.headers?.get?.("Date"));
+    return res;
   } catch {
     throw new ApiError(0, NETWORK_ERROR);
   }

@@ -339,8 +339,8 @@ describe('BookingsService.createCustomerBooking', () => {
     patientId: 'pat-1',
     caregiverId: 'cg-1',
     addressId: 'addr-1',
-    startDate: '2026-11-01',
-    endDate: '2026-11-01',
+    startDate: '2027-11-01',
+    endDate: '2027-11-01',
     timeWindowStart: '09:00',
     timeWindowEnd: '11:00',
   };
@@ -482,8 +482,8 @@ describe('BookingsService.createCustomerBooking', () => {
     await service.createCustomerBooking(customer, {
       ...baseDto,
       type: 'RECURRING' as never,
-      startDate: '2026-11-02',
-      endDate: '2026-11-09',
+      startDate: '2027-11-02',
+      endDate: '2027-11-09',
       weekdays: [1, 3, 5],
       offeredRate: 260000,
     });
@@ -696,7 +696,7 @@ describe('BookingsService.reschedule', () => {
 
     const result = await service.rescheduleCustomer(caregiverUser, 'b-1', {
       visitId: 'v-1',
-      newDate: '2026-03-01',
+      newDate: '2027-03-01',
       timeWindowStart: '09:00',
       timeWindowEnd: '11:00',
     });
@@ -719,7 +719,7 @@ describe('BookingsService.reschedule', () => {
     await expect(
       service.rescheduleCustomer(caregiverUser, 'b-1', {
         visitId: 'v-1',
-        newDate: '2026-03-01',
+        newDate: '2027-03-01',
         timeWindowStart: '09:00',
         timeWindowEnd: '11:00',
       }),
@@ -740,7 +740,7 @@ describe('BookingsService.reschedule', () => {
     await expect(
       service.rescheduleCustomer(caregiverUser, 'b-1', {
         visitId: 'v-1',
-        newDate: '2026-03-01',
+        newDate: '2027-03-01',
         timeWindowStart: '09:00',
         timeWindowEnd: '11:00',
       }),

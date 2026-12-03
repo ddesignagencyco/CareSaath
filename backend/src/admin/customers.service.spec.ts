@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotFoundException } from '@nestjs/common';
 import { AdminCustomersService } from './customers.module.js';
 import type { AuthUser } from '../common/decorators/current-user.decorator.js';
@@ -81,9 +81,18 @@ describe('AdminCustomersService', () => {
   it('revokes sessions and logs it', async () => {
     prisma.user.findFirst.mockResolvedValue({ id: 'u-1', fullName: 'Ali' });
     const audit = createAuditMock();
-    service = new AdminCustomersService(prisma as never, audit as never);
+    const set = vi.fn().mockResolvedValue('OK');
+    const disconnectUser = vi.fn();
+    service = new AdminCustomersService(
+      prisma as never,
+      audit as never,
+      { client: { set } } as never,
+      { disconnectUser } as never,
+    );
     const res = await service.revokeSessions(admin, 'u-1');
     expect(res.ok).toBe(true);
+    expect(set).toHaveBeenCalledWith('user:revoked_before:u-1', expect.any(String), 'EX', expect.any(Number));
+    expect(disconnectUser).toHaveBeenCalledWith('u-1');
     expect(audit.log).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'user.sessions_revoked' }),
     );

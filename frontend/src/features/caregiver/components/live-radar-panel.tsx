@@ -1,32 +1,39 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { CalendarDays, Check, Clock3, MapPin, Navigation, Repeat, Send, X, Zap } from "lucide-react";
+import { Radio, Send, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useAction } from "@shared/api/use-action";
-import { formatMoney } from "@shared/lib/format";
 import { useNow } from "@shared/hooks/use-now";
 import { useFmt } from "@shared/i18n/use-fmt";
 import { useLabels } from "@shared/i18n/use-labels";
 import type { CaregiverBookingListItem, CaregiverRadarRequest } from "@shared/caregiver-types";
-import { Badge } from "@shared/ui/badge";
 import { Button } from "@shared/ui/button";
-import { Card } from "@shared/ui/card";
 import { Input } from "@shared/ui/field";
+import { Avatar } from "@shared/ui/misc";
 import { RespondCountdown } from "@shared/ui/respond-countdown";
-import { radarApi, profileApi } from "@/features/caregiver/lib/api/caregiver";
+import { bookingsApi, radarApi } from "@/features/caregiver/lib/api/caregiver";
 import { keys } from "@/features/caregiver/lib/api/keys";
 import { CaregiverRadarMap, type CaregiverMapPin } from "./caregiver-radar-map";
+import { DeclineBookingDialog } from "./decline-booking-dialog";
 
-function RadarRequestCard({
+function formatPkr(paisa: number): string {
+  return `PKR ${Math.round(paisa / 100).toLocaleString("en-PK")}`;
+}
+
+function RadarRequestRow({
   req,
   selected,
+  onSelect,
+  onDismiss,
 }: {
   req: CaregiverRadarRequest;
   selected?: boolean;
+  onSelect?: () => void;
+  onDismiss: (id: string) => void;
 }) {
   const t = useTranslations("caregiverA.radar");
   const L = useLabels();
@@ -57,193 +64,363 @@ function RadarRequestCard({
   const counterValid =
     Number.isFinite(parsedCounterPkr) && parsedCounterPkr >= minAllowed && parsedCounterPkr <= maxAllowed;
 
-  const windowLabel =
-    req.timeWindowStart && req.timeWindowEnd ? f.timeWindow(req.timeWindowStart, req.timeWindowEnd) : "";
+  const windowStartOnly = req.timeWindowStart ? f.time(req.timeWindowStart) : "";
   const dateLabel = req.startDate && now ? f.relativeDay(req.startDate, now) : (req.startDate ?? "");
-  const scheduleBadge = req.isUrgent
-    ? t("urgentBadge")
+  const whenSummary = req.isUrgent
+    ? t("nowLabel")
     : req.bookingType === "RECURRING"
-      ? t("regularBadge", { count: req.visitCount, window: windowLabel })
-      : t("scheduledBadge", { date: dateLabel, window: windowLabel });
+      ? `${req.visitCount}x · ${windowStartOnly || dateLabel}`
+      : [dateLabel, windowStartOnly].filter(Boolean).join(" · ");
+
+  const subtitle = [
+    req.notes?.trim() || undefined,
+    `${km} km`,
+    req.addressPreview,
+    whenSummary,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const hasPendingOffer =
+    req.myOffer?.status === "PENDING" &&
+    (!req.myOffer.expiresAt || !now || new Date(req.myOffer.expiresAt).getTime() > now);
+  const wasDeclinedByCustomer = req.myOffer?.status === "REJECTED";
+  const counterChips = Array.from(
+    new Set(
+      [20000, 50000, 100000].map((bump) =>
+        Math.min(maxAllowed, Math.max(minAllowed, req.offeredRate + bump)),
+      ),
+    ),
+  ).filter((candidate) => candidate !== req.offeredRate || minAllowed === maxAllowed);
+  const showChips = counterChips.length > 1 || (counterChips.length === 1 && counterChips[0] !== req.offeredRate);
 
   return (
-    <div id={`radar-req-${req.id}`}>
-      <Card
-        className={clsx(
-          "overflow-hidden border-2 bg-white shadow-card transition-all",
-          selected ? "border-brand-600 ring-2 ring-brand-500/25" : "border-brand-200",
-        )}
-      >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-100 bg-brand-50/70 px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge tone={req.isUrgent ? "accent" : req.bookingType === "RECURRING" ? "info" : "brand"}>
-            {req.isUrgent ? (
-              <Zap className="size-3" />
-            ) : req.bookingType === "RECURRING" ? (
-              <Repeat className="size-3" />
-            ) : (
-              <CalendarDays className="size-3" />
+    <div
+      id={`radar-req-${req.id}`}
+      role={onSelect ? "button" : undefined}
+      tabIndex={onSelect ? 0 : undefined}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (onSelect && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      className={clsx(
+        "rounded-2xl border bg-white p-4 shadow-xs transition-all",
+        onSelect && "cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0B5D4B]/30",
+        selected ? "border-[#0B5D4B] ring-2 ring-[#0B5D4B]/15" : "border-ink-200/80 hover:border-brand-300",
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <Avatar
+            name={req.patientFirstName}
+            size="md"
+            className={clsx(
+              "!rounded-xl font-extrabold",
+              req.isUrgent ? "!bg-[#0B5D4B] !text-white" : "!bg-brand-50 !text-brand-800",
             )}
-            {scheduleBadge}
-          </Badge>
-          <span className="text-xs font-extrabold text-brand-900">{L.specialty(req.specialty)}</span>
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="truncate text-sm font-bold text-ink-900">
+                {req.patientFirstName} · {L.specialty(req.specialty)}
+              </p>
+              {req.isUrgent ? (
+                <span className="inline-flex items-center rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700">
+                  {t("urgentTag")}
+                </span>
+              ) : req.bookingType === "RECURRING" ? (
+                <span className="inline-flex items-center rounded-full bg-sky-50 px-2 py-0.5 text-[11px] font-bold text-sky-700">
+                  {t("regularTag")}
+                </span>
+              ) : (
+                <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                  {t("scheduledTag")}
+                </span>
+              )}
+              <RespondCountdown respondBy={req.expiresAt} />
+            </div>
+            <p className="mt-1 truncate text-xs text-ink-500">{subtitle}</p>
+          </div>
         </div>
-        <RespondCountdown respondBy={req.expiresAt} />
+
+        <div className="shrink-0 text-end">
+          <p className="tabular text-base font-extrabold text-ink-900">{formatPkr(req.offeredRate)}</p>
+          <p className="text-[11px] text-ink-400">
+            {req.visitCount > 1 ? `/ visit · ${req.visitCount}x` : t("offeredFee")}
+          </p>
+        </div>
       </div>
 
-      <div className="space-y-3 p-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-base font-extrabold text-ink-900">{req.patientFirstName}</p>
-            <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-ink-600">
-              <span className="inline-flex items-center gap-1 font-semibold text-brand-700">
-                <Navigation className="size-3" /> {km} km (~{req.etaMinutes} min)
-              </span>
-              <span className="inline-flex items-center gap-1 truncate">
-                <MapPin className="size-3 text-ink-400" /> {req.addressPreview}, {req.city}
-              </span>
-            </p>
-            {!req.isUrgent && req.bookingType === "RECURRING" && req.recurrenceDays.length > 0 && (
-              <p className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-ink-600">
-                <Clock3 className="size-3.5 text-brand-600" />
-                {req.startDate} → {req.endDate} · {f.weekdays(req.recurrenceDays)}
-              </p>
-            )}
-            {req.notes && <p className="mt-2 rounded-lg bg-ink-25 px-3 py-2 text-xs text-ink-700">{req.notes}</p>}
-          </div>
-          <div className="shrink-0 rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-end">
-            <p className="text-[11px] font-semibold text-brand-700">{t("customerOffer")}</p>
-            <p className="tabular text-lg font-extrabold text-brand-900">{formatMoney(req.offeredRate)}</p>
-            {req.visitCount > 1 && (
-              <p className="text-[10px] font-bold text-brand-700">
-                / visit · {req.visitCount} visits
-              </p>
-            )}
-          </div>
+      {hasPendingOffer && req.myOffer && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-900"
+        >
+          <span>{t("waitingCustomer", { amount: formatPkr(req.myOffer.offeredRate) })}</span>
+          <button
+            type="button"
+            onClick={() => withdraw.mutate(undefined)}
+            disabled={withdraw.isPending}
+            className="inline-flex items-center gap-1 font-bold text-danger-700 hover:underline disabled:opacity-50"
+          >
+            <X className="size-3.5" /> {t("withdraw")}
+          </button>
         </div>
+      )}
 
-        {req.myOffer && req.myOffer.status === "PENDING" && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-success-200 bg-success-50 px-3 py-2 text-xs font-semibold text-success-800">
-            <span>{t("waitingCustomer", { amount: formatMoney(req.myOffer.offeredRate) })}</span>
-            <button
-              type="button"
-              onClick={() => withdraw.mutate(undefined)}
-              disabled={withdraw.isPending}
-              className="inline-flex items-center gap-1 font-bold text-danger-700 hover:underline"
-            >
-              <X className="size-3.5" /> {t("withdraw")}
-            </button>
-          </div>
-        )}
+      {!hasPendingOffer && wasDeclinedByCustomer && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="mt-3 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-xs font-medium text-amber-900"
+        >
+          {t("offerDeclinedNotice")}
+        </div>
+      )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {canDirectAccept && (
+      {!hasPendingOffer && (
+        <>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="mt-3 flex flex-wrap items-center gap-2"
+          >
             <Button
               size="sm"
-              loading={sendOffer.isPending}
-              onClick={() => sendOffer.mutate({ offeredRate: req.offeredRate })}
+              variant="secondary"
+              className="!h-8 !rounded-lg !px-3.5 text-xs font-semibold"
+              disabled={sendOffer.isPending || withdraw.isPending}
+              onClick={() => onDismiss(req.id)}
             >
-              <Check className="size-4" /> {t("acceptAt", { amount: formatMoney(req.offeredRate) })}
+              {t("decline")}
             </Button>
-          )}
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setCounterOpen((v) => !v)}
-          >
-            {counterOpen ? t("hideCounter") : t("counterOffer")}
-          </Button>
-        </div>
-
-        {counterOpen && (
-          <div className="space-y-2.5 rounded-xl border border-ink-100 bg-ink-25 p-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {[20000, 50000, 100000].map((bump) => {
-                const candidate = Math.min(maxAllowed, Math.max(minAllowed, req.offeredRate + bump));
-                return (
-                  <button
-                    key={bump}
-                    type="button"
-                    onClick={() => setCounterPkr(String(Math.round(candidate / 100)))}
-                    className={clsx(
-                      "rounded-full border px-2.5 py-1 text-xs font-bold transition-colors",
-                      parsedCounterPkr === candidate
-                        ? "border-brand-500 bg-brand-50 text-brand-800"
-                        : "border-ink-200 bg-white text-ink-700 hover:border-brand-300",
-                    )}
-                  >
-                    {formatMoney(candidate)}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[120px_1fr]">
-              <Input
-                type="number"
-                min={Math.ceil(minAllowed / 100)}
-                max={Math.floor(maxAllowed / 100)}
-                step={50}
-                value={counterPkr}
-                onChange={(e) => setCounterPkr(e.target.value)}
-                aria-label={t("yourOfferLabel")}
-              />
-              <Input
-                value={note}
-                maxLength={200}
-                placeholder={t("notePlaceholder")}
-                onChange={(e) => setNote(e.target.value)}
-              />
-            </div>
-            <div className="flex justify-end">
+            <Button
+              size="sm"
+              variant="secondary"
+              className="!h-8 !rounded-lg !px-3.5 text-xs font-semibold"
+              disabled={sendOffer.isPending || withdraw.isPending}
+              onClick={() => setCounterOpen((v) => !v)}
+            >
+              {counterOpen ? t("hideCounter") : t("counterShort")}
+            </Button>
+            {canDirectAccept ? (
               <Button
                 size="sm"
-                className="w-full sm:w-auto"
+                className="!h-8 !rounded-lg !bg-[#0B5D4B] !px-4 text-xs font-bold text-white hover:!bg-[#08493b]"
                 loading={sendOffer.isPending}
-                disabled={!counterValid}
-                onClick={() =>
-                  sendOffer.mutate({
-                    offeredRate: parsedCounterPkr,
-                    ...(note.trim() ? { note: note.trim() } : {}),
-                  })
-                }
+                disabled={sendOffer.isPending || withdraw.isPending}
+                onClick={() => sendOffer.mutate({ offeredRate: req.offeredRate })}
               >
-                <Send className="size-3.5" /> {t("sendOffer")}
+                {t("acceptShort")}
               </Button>
-            </div>
-            {!counterValid && (
-              <p className="text-xs font-semibold text-danger-600">
-                {t("bracketHint", { min: formatMoney(minAllowed), max: formatMoney(maxAllowed) })}
-              </p>
+            ) : (
+              <Button
+                size="sm"
+                className="!h-8 !rounded-lg !bg-[#0B5D4B] !px-4 text-xs font-bold text-white hover:!bg-[#08493b]"
+                disabled={sendOffer.isPending || withdraw.isPending}
+                onClick={() => setCounterOpen(true)}
+              >
+                {t("acceptShort")}
+              </Button>
             )}
           </div>
-        )}
+
+          {counterOpen && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mt-3 space-y-2.5 rounded-xl border border-ink-100 bg-ink-25 p-3"
+            >
+              {showChips && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {counterChips.map((candidate) => (
+                    <button
+                      key={candidate}
+                      type="button"
+                      onClick={() => setCounterPkr(String(Math.round(candidate / 100)))}
+                      className={clsx(
+                        "rounded-full border px-2.5 py-1 text-xs font-bold transition-colors",
+                        parsedCounterPkr === candidate
+                          ? "border-[#0B5D4B] bg-emerald-50 text-[#0B5D4B]"
+                          : "border-ink-200 bg-white text-ink-700 hover:border-brand-300",
+                      )}
+                    >
+                      {formatPkr(candidate)}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[120px_1fr_auto]">
+                <Input
+                  type="number"
+                  min={Math.ceil(minAllowed / 100)}
+                  max={Math.floor(maxAllowed / 100)}
+                  step={50}
+                  value={counterPkr}
+                  onChange={(e) => setCounterPkr(e.target.value)}
+                  aria-label={t("yourOfferLabel")}
+                />
+                <Input
+                  value={note}
+                  maxLength={200}
+                  placeholder={t("notePlaceholder")}
+                  onChange={(e) => setNote(e.target.value)}
+                />
+                <Button
+                  size="sm"
+                  className="w-full !bg-[#0B5D4B] text-white hover:!bg-[#08493b] sm:w-auto"
+                  loading={sendOffer.isPending}
+                  disabled={!counterValid || sendOffer.isPending}
+                  onClick={() =>
+                    sendOffer.mutate({
+                      offeredRate: parsedCounterPkr,
+                      ...(note.trim() ? { note: note.trim() } : {}),
+                    })
+                  }
+                >
+                  <Send className="size-3.5" /> {t("sendOffer")}
+                </Button>
+              </div>
+              {!counterValid && (
+                <p className="text-xs font-semibold text-danger-600">
+                  {t("bracketHint", { min: formatPkr(minAllowed), max: formatPkr(maxAllowed) })}
+                </p>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function DirectRequestCompactRow({
+  booking,
+  selected,
+  onSelect,
+  onDecline,
+}: {
+  booking: CaregiverBookingListItem;
+  selected?: boolean;
+  onSelect?: () => void;
+  onDecline: (b: CaregiverBookingListItem) => void;
+}) {
+  const t = useTranslations("caregiverA.radar");
+  const tCard = useTranslations("caregiverA.requests.card");
+  const L = useLabels();
+  const f = useFmt();
+  const router = useRouter();
+  const accept = useAction(() => bookingsApi.accept(booking.id), {
+    invalidate: [keys.bookings, keys.visits],
+    success: tCard("accepted", { count: booking.visits.length }),
+    onSuccess: (res) => {
+      const visitId = booking.visits[0]?.id;
+      const target = res.status === "CONFIRMED" && visitId ? `/caregiver/visits/${visitId}` : "/caregiver/visits";
+      router.push(target);
+    },
+  });
+
+  // Server-provided fee snapshot (`rateSnapshot`) already represents the full care fee; promo discounts do not reduce caregiver payout.
+  const netRate = booking.rateSnapshot;
+  const firstVisit = booking.visits[0];
+  const whenLabel = firstVisit
+    ? `${f.date(firstVisit.scheduledDate)} · ${f.time(firstVisit.timeWindowStart)}`
+    : f.date(booking.startDate);
+  const subtitle = [`${booking.address.addressLine}, ${booking.address.city}`, whenLabel].filter(Boolean).join(" · ");
+
+  return (
+    <div
+      id={`radar-req-${booking.id}`}
+      role={onSelect ? "button" : undefined}
+      tabIndex={onSelect ? 0 : undefined}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (onSelect && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      className={clsx(
+        "rounded-2xl border bg-white p-4 shadow-xs transition-all",
+        onSelect && "cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0B5D4B]/30",
+        selected ? "border-[#0B5D4B] ring-2 ring-[#0B5D4B]/15" : "border-ink-200/80 hover:border-brand-300",
+      )}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <Avatar name={booking.patient.name} size="md" className="!rounded-xl !bg-brand-50 !text-brand-800 font-extrabold" />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="truncate text-sm font-bold text-ink-900">
+                {booking.patient.name} · {L.specialty(booking.serviceType)}
+              </p>
+              {booking.isImmediate ? (
+                <span className="inline-flex items-center rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700">
+                  {t("urgentTag")}
+                </span>
+              ) : (
+                <span className="inline-flex items-center rounded-full bg-ink-100 px-2 py-0.5 text-[11px] font-bold text-ink-700">
+                  {t("directTag")}
+                </span>
+              )}
+              <RespondCountdown respondBy={booking.respondBy} />
+            </div>
+            <p className="mt-1 truncate text-xs text-ink-500">{subtitle}</p>
+          </div>
+        </div>
+
+        <div className="shrink-0 text-end">
+          <p className="tabular text-base font-extrabold text-ink-900">{formatPkr(netRate)}</p>
+          <p className="text-[11px] text-ink-400">
+            {booking.visits.length > 1 ? `/ visit · ${booking.visits.length}x` : t("offeredFee")}
+          </p>
+        </div>
       </div>
-    </Card>
+
+      <div onClick={(e) => e.stopPropagation()} className="mt-3 flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          variant="secondary"
+          className="!h-8 !rounded-lg !px-3.5 text-xs font-semibold"
+          onClick={() => onDecline(booking)}
+        >
+          {t("decline")}
+        </Button>
+        <Button
+          size="sm"
+          className="!h-8 !rounded-lg !bg-[#0B5D4B] !px-4 text-xs font-bold text-white hover:!bg-[#08493b]"
+          loading={accept.isPending}
+          onClick={() => accept.mutate(undefined)}
+        >
+          {t("acceptShort")}
+        </Button>
+      </div>
     </div>
   );
 }
 
 /**
- * Live radar map + broadcast request cards for online caregivers across urgent,
- * scheduled, and regular requests, plus pending direct booking pins on the map.
+ * Live radar map + clean Incoming requests list for caregivers across urgent,
+ * scheduled, regular broadcasts, and optional direct family booking requests.
  */
 export function CaregiverLiveRadarPanel({
   enabled,
   directRequests = [],
   showOfflinePrompt = false,
+  showOfflineMap = false,
+  includeDirectInList = false,
 }: {
   enabled: boolean;
   directRequests?: CaregiverBookingListItem[];
   showOfflinePrompt?: boolean;
+  showOfflineMap?: boolean;
+  includeDirectInList?: boolean;
 }) {
   const t = useTranslations("caregiverA.radar");
-  const L = useLabels();
-  const router = useRouter();
-  const qc = useQueryClient();
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
-  const [kindFilter, setKindFilter] = useState<"ALL" | "urgent" | "scheduled" | "regular">("ALL");
+  const [dismissedIds, setDismissedIds] = useState<string[]>([]);
+  const [decliningDirect, setDecliningDirect] = useState<CaregiverBookingListItem | null>(null);
 
-  const profile = useQuery({ queryKey: keys.profile, queryFn: profileApi.get, enabled });
   const radar = useQuery({
     queryKey: keys.radar,
     queryFn: radarApi.radar,
@@ -251,30 +428,67 @@ export function CaregiverLiveRadarPanel({
     refetchInterval: 8_000,
   });
 
-  useEffect(() => {
-    const onAccepted = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ visitId?: string }>).detail;
-      if (detail?.visitId) {
-        void qc.invalidateQueries({ queryKey: keys.visits });
-        void qc.invalidateQueries({ queryKey: keys.bookings });
-        router.push(`/caregiver/visits/${detail.visitId}`);
-      }
-    };
-    window.addEventListener("caresaath:offer-accepted", onAccepted);
-    return () => window.removeEventListener("caresaath:offer-accepted", onAccepted);
-  }, [qc, router]);
-
   const isOnline = Boolean(radar.data?.online ?? radar.data?.availableNow);
+  const items = (radar.data?.items ?? [])
+    .filter((req) => !dismissedIds.includes(req.id))
+    .slice()
+    .sort((a, b) => a.distanceMeters - b.distanceMeters);
+
   if (!enabled || !isOnline) {
-    if (!showOfflinePrompt) return null;
+    if (!showOfflineMap) {
+      if (!showOfflinePrompt) return null;
+      return (
+        <section className="rounded-2xl border border-dashed border-ink-200 bg-ink-25/80 p-4 text-xs font-medium text-ink-600 sm:p-5">
+          {t("offlineHint")}
+        </section>
+      );
+    }
+
+    // Dashboard layout keeps map silhouette + any direct requests visible even before sliding Active now.
     return (
-      <section className="rounded-2xl border border-dashed border-ink-200 bg-ink-25/80 p-4 text-xs font-medium text-ink-600 sm:p-5">
-        {t("offlineHint")}
+      <section className="space-y-4">
+        <div className="relative flex h-80 items-center justify-center overflow-hidden rounded-2xl border border-emerald-950/20 bg-[#103D33] p-6 text-center text-white shadow-card sm:h-[360px] lg:h-[420px]">
+          <div className="pointer-events-none absolute size-52 rounded-full border border-dashed border-emerald-300/20" aria-hidden />
+          <div className="pointer-events-none absolute size-32 rounded-full border border-emerald-300/25" aria-hidden />
+          <span className="absolute top-3 left-3 rounded-full bg-[#091815]/80 px-3 py-1.5 text-xs font-bold text-white">
+            {t("mapSummary", { count: includeDirectInList ? directRequests.length : 0 })}
+          </span>
+          <div className="relative z-10 max-w-sm space-y-2">
+            <span className="mx-auto inline-flex size-10 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300">
+              <Radio className="size-5" />
+            </span>
+            <p className="text-xs leading-relaxed text-emerald-100/90">{t("offlineHint")}</p>
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-extrabold text-ink-900">{t("incomingTitle")}</h2>
+            <span className="text-xs font-medium text-ink-400">{t("closestFirst")}</span>
+          </div>
+          {includeDirectInList && directRequests.length > 0 ? (
+            <div className="space-y-2.5">
+              {directRequests.map((b) => (
+                <DirectRequestCompactRow
+                  key={b.id}
+                  booking={b}
+                  selected={selectedPinId === b.id}
+                  onSelect={() => setSelectedPinId(b.id)}
+                  onDecline={setDecliningDirect}
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-ink-200/80 bg-white px-5 py-6 text-center">
+              <p className="text-sm font-semibold text-ink-800">{t("emptyIncoming")}</p>
+            </div>
+          )}
+        </div>
+        {decliningDirect && <DeclineBookingDialog booking={decliningDirect} onClose={() => setDecliningDirect(null)} />}
       </section>
     );
   }
 
-  const items = radar.data?.items ?? [];
   const cgLat = radar.data?.caregiverLat ?? 31.5204;
   const cgLng = radar.data?.caregiverLng ?? 74.3587;
 
@@ -305,61 +519,11 @@ export function CaregiverLiveRadarPanel({
     el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   };
 
-  const filteredItems = items.filter((req) => {
-    if (kindFilter === "ALL") return true;
-    const reqKind = req.isUrgent ? "urgent" : req.bookingType === "RECURRING" ? "regular" : "scheduled";
-    return reqKind === kindFilter;
-  });
-  const specialtyLabel = profile.data?.specialty ? L.specialty(profile.data.specialty) : "CareSaath";
-  const urgentEnabled = Boolean(radar.data?.acceptingImmediate);
+  const visibleDirect = includeDirectInList ? directRequests : [];
+  const hasAnyIncoming = items.length > 0 || visibleDirect.length > 0;
 
   return (
     <section className="space-y-4">
-      <div className="rounded-3xl bg-[#0B3B32] p-5 text-white shadow-pop sm:p-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0 space-y-1">
-            <p className="text-[11px] font-bold tracking-wider text-emerald-300 uppercase">
-              {t("dispatchEyebrow", { specialty: specialtyLabel })}
-            </p>
-            <h2 className="flex items-center gap-2 text-lg font-extrabold tracking-tight text-white sm:text-xl">
-              <span className="relative flex size-2.5 shrink-0">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex size-2.5 rounded-full bg-emerald-400" />
-              </span>
-              {t("sectionTitle")} ({items.length})
-            </h2>
-            <p className="text-xs text-emerald-100/80">
-              {t("dispatchSubtitle", { urgent: urgentEnabled ? "true" : "false" })}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                ["ALL", t("filterAll")],
-                ["urgent", t("filterUrgent")],
-                ["scheduled", t("filterScheduled")],
-                ["regular", t("filterRegular")],
-              ] as const
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => setKindFilter(val)}
-                className={clsx(
-                  "rounded-full border px-3 py-1 text-xs font-bold transition-colors",
-                  kindFilter === val
-                    ? "border-emerald-400 bg-emerald-400 text-[#06241e]"
-                    : "border-white/25 bg-white/10 text-white hover:bg-white/20",
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
       <CaregiverRadarMap
         caregiverLat={cgLat}
         caregiverLng={cgLng}
@@ -367,22 +531,46 @@ export function CaregiverLiveRadarPanel({
         pins={pins}
         selectedId={selectedPinId}
         onSelectPin={handleSelectPin}
-        summaryLabel={`${t("sectionTitle")} · ${pins.length}`}
-        emptyHint={t("mapEmptyHint")}
-        className="h-72 sm:h-80"
+        summaryLabel={t("mapSummary", { count: pins.length })}
+        className="h-80 sm:h-[360px] lg:h-[420px]"
       />
 
-      {filteredItems.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-ink-200 bg-white p-5 text-center text-xs text-ink-600">
-          {t("listeningHint")}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-extrabold text-ink-900">{t("incomingTitle")}</h2>
+          <span className="text-xs font-medium text-ink-400">{t("closestFirst")}</span>
         </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          {filteredItems.map((req) => (
-            <RadarRequestCard key={req.id} req={req} selected={selectedPinId === req.id} />
-          ))}
-        </div>
-      )}
+
+        {!hasAnyIncoming ? (
+          <div className="rounded-2xl border border-ink-200/80 bg-white px-5 py-6 text-center">
+            <p className="text-sm font-semibold text-ink-800">{t("emptyIncoming")}</p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {items.map((req) => (
+              <RadarRequestRow
+                key={req.id}
+                req={req}
+                selected={selectedPinId === req.id}
+                onSelect={() => setSelectedPinId(req.id)}
+                onDismiss={(id) => setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))}
+              />
+            ))}
+            {visibleDirect.map((b) => (
+              <DirectRequestCompactRow
+                key={b.id}
+                booking={b}
+                selected={selectedPinId === b.id}
+                onSelect={() => setSelectedPinId(b.id)}
+                onDecline={setDecliningDirect}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      {decliningDirect && <DeclineBookingDialog booking={decliningDirect} onClose={() => setDecliningDirect(null)} />}
     </section>
   );
 }
+

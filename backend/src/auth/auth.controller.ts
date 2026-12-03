@@ -1,4 +1,5 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Public } from '../common/decorators/public.decorator.js';
@@ -50,6 +51,7 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('otp/request')
   @HttpCode(200)
   @ApiOperation({
@@ -67,6 +69,7 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('otp/verify')
   @HttpCode(200)
   @ApiOperation({
@@ -97,6 +100,7 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('signup')
   @HttpCode(200)
   @ApiOperation({
@@ -114,6 +118,7 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 15 } })
   @Post('signup/precheck')
   @HttpCode(200)
   @ApiOperation({
@@ -127,6 +132,7 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('signup/verify')
   @HttpCode(200)
   @ApiOperation({
@@ -141,6 +147,7 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('firebase/verify')
   @HttpCode(200)
   @ApiOperation({
@@ -161,6 +168,7 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 20 } })
   @Post('refresh')
   @HttpCode(200)
   @ApiOperation({

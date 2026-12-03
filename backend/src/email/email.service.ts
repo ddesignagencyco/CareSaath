@@ -2,7 +2,14 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import nodemailer from 'nodemailer';
+import { maskValue } from '../common/crypto/field-encryption.js';
 import { LOGO_CID, LOGO_PNG_BASE64 } from './logo.js';
+
+function maskEmail(email: string): string {
+  const [local, domain] = email.split('@');
+  if (!domain) return maskValue(email, 3);
+  return `${maskValue(local, 2)}@${domain}`;
+}
 
 /** Network-level SMTP errors that are worth exactly one retry. */
 const TRANSIENT_ERROR_CODES = new Set([
@@ -191,21 +198,21 @@ export class EmailService implements OnModuleInit {
           ...this.withLogo(html),
         });
         if (attempt > 1) {
-          this.logger.log(`Email to ${to} succeeded on retry.`);
+          this.logger.log(`Email to ${maskEmail(to)} succeeded on retry.`);
         }
         return result;
       } catch (error) {
         lastError = error;
         if (attempt === 2 || !this.isTransient(error)) break;
         this.logger.warn(
-          `Transient SMTP failure sending to ${to} (${this.describeError(error)}) — retrying once.`,
+          `Transient SMTP failure sending to ${maskEmail(to)} (${this.describeError(error)}) — retrying once.`,
         );
         await new Promise((resolve) => setTimeout(resolve, 1500));
       }
     }
 
     this.logger.error(
-      `Failed to send email to ${to} ("${subject}") via ${this.describeConfig}: ${this.describeError(lastError)}`,
+      `Failed to send email to ${maskEmail(to)} ("${subject}") via ${this.describeConfig}: ${this.describeError(lastError)}`,
     );
     throw lastError;
   }

@@ -125,6 +125,14 @@ export function LegalShell({
   );
 }
 
+function sanitizeEditorialHtml(raw: string): string {
+  return raw
+    .replace(/<(script|iframe|object|embed|svg|math|style|link|meta|form)\b[\s\S]*?>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(script|iframe|object|embed|svg|math|style|link|meta|form)\b[^>]*\/?>/gi, "")
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(href|src|xlink:href|formaction)\s*=\s*(["']?)\s*(javascript:|vbscript:|data:(?!image\/(?:png|jpeg|webp);base64))/gi, "$1=$2#removed-");
+}
+
 /**
  * Renders rich HTML edited in the Admin Editorial CMS (TipTap) with CareSaath's
  * refined legal & editorial typography.
@@ -145,7 +153,7 @@ export function EditorialHtml({ html }: { html: string }) {
         "[&>blockquote]:my-6 [&>blockquote]:rounded-r-xl [&>blockquote]:border-l-4 [&>blockquote]:border-brand-500 [&>blockquote]:bg-brand-50/40 [&>blockquote]:py-3 [&>blockquote]:pr-4 [&>blockquote]:pl-4 [&>blockquote]:italic [&>blockquote]:text-ink-700 " +
         "[&>hr]:my-8 [&>hr]:border-ink-100"
       }
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={{ __html: sanitizeEditorialHtml(html) }}
     />
   );
 }

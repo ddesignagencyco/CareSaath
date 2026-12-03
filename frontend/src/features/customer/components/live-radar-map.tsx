@@ -6,6 +6,7 @@ import type * as Leaflet from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { NearbyCaregiver } from "@shared/customer-types";
 import { formatCompactMoney } from "@shared/lib/format";
+import { attachMapTiles } from "@shared/ui/map-tiles";
 
 interface LiveRadarMapProps {
   lat: number;
@@ -69,12 +70,13 @@ export function LiveRadarMap({
   const customerMarkerRef = useRef<Leaflet.Marker | null>(null);
   const circleRef = useRef<Leaflet.Circle | null>(null);
   const caregiverLayerRef = useRef<Leaflet.LayerGroup | null>(null);
+  const lastViewRef = useRef<{ lat: number; lng: number; radiusMeters: number } | null>(null);
   const [tilesLoaded, setTilesLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     let observer: ResizeObserver | null = null;
-    let fallbackTimer: number | null = null;
+    let cleanupTiles: (() => void) | null = null;
 
     async function init() {
       if (!containerRef.current || mapRef.current) return;
@@ -90,31 +92,7 @@ export function LiveRadarMap({
       });
       L.control.zoom({ position: "bottomleft" }).addTo(map);
 
-      let anyTileLoaded = false;
-      let fallbackAdded = false;
-      const addFallback = () => {
-        if (fallbackAdded || cancelled || !mapRef.current) return;
-        fallbackAdded = true;
-        const fb = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 });
-        fb.on("tileload", () => {
-          if (!cancelled) setTilesLoaded(true);
-        });
-        fb.addTo(map);
-      };
-
-      const primary = L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-        { maxZoom: 19 },
-      );
-      primary.on("tileload", () => {
-        anyTileLoaded = true;
-        if (!cancelled) setTilesLoaded(true);
-      });
-      primary.on("tileerror", addFallback);
-      primary.addTo(map);
-      fallbackTimer = window.setTimeout(() => {
-        if (!anyTileLoaded) addFallback();
-      }, 4000);
+      cleanupTiles = attachMapTiles(L, map, () => cancelled, () => setTilesLoaded(true));
 
       customerMarkerRef.current = L.marker([lat, lng], {
         icon: makeCustomerIcon(L, customerLabel),
@@ -132,6 +110,7 @@ export function LiveRadarMap({
 
       caregiverLayerRef.current = L.layerGroup().addTo(map);
       mapRef.current = map;
+      lastViewRef.current = { lat, lng, radiusMeters };
 
       observer = new ResizeObserver(() => map.invalidateSize());
       observer.observe(containerRef.current);
@@ -141,7 +120,7 @@ export function LiveRadarMap({
     void init();
     return () => {
       cancelled = true;
-      if (fallbackTimer) window.clearTimeout(fallbackTimer);
+      cleanupTiles?.();
       observer?.disconnect();
       mapRef.current?.remove();
       mapRef.current = null;
@@ -181,12 +160,16 @@ export function LiveRadarMap({
       }
     }
 
-    const zoom = radiusMeters <= 5_000 ? 13 : radiusMeters <= 10_000 ? 12 : radiusMeters <= 15_000 ? 11 : 10;
-    map.setView([lat, lng], zoom, { animate: true });
+    const prev = lastViewRef.current;
+    if (!prev || prev.lat !== lat || prev.lng !== lng || prev.radiusMeters !== radiusMeters) {
+      const zoom = radiusMeters <= 5_000 ? 13 : radiusMeters <= 10_000 ? 12 : radiusMeters <= 15_000 ? 11 : 10;
+      map.setView([lat, lng], zoom, { animate: true });
+      lastViewRef.current = { lat, lng, radiusMeters };
+    }
   }, [lat, lng, customerLabel, radiusMeters, broadcastActive, caregivers]);
 
   return (
-    <div className={`relative overflow-hidden rounded-2xl border border-ink-100 bg-ink-50 ${className ?? "h-80 sm:h-96"}`}>
+    <div className={`relative z-0 isolate overflow-hidden rounded-2xl border border-ink-100 bg-ink-50 ${className ?? "h-80 sm:h-96"}`}>
       <div ref={containerRef} className="h-full w-full" />
       {!tilesLoaded && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-ink-50/75 text-xs font-medium text-ink-500">

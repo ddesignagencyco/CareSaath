@@ -14,6 +14,12 @@ describe('toCsv', () => {
   it('renders empty cells for null and undefined', () => {
     expect(toCsv([['x', null, undefined, 'y']])).toBe('x,,,y');
   });
+
+  it('escapes formula injection prefixes (=, +, -, @, tab, cr)', () => {
+    expect(toCsv([['=1+1', '+cmd', '-2+3', '@SUM(A1)', '\tcalc']])).toBe(
+      '\'=1+1,\'+cmd,\'-2+3,\'@SUM(A1),\'\tcalc',
+    );
+  });
 });
 
 describe('AnalyticsService', () => {

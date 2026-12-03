@@ -53,7 +53,7 @@ describe("find care page", { timeout: 15_000 }, () => {
     expect(await screen.findByText("Fatima Noor")).toBeInTheDocument();
     await waitFor(() => expect(document.documentElement.dir).toBe("rtl"));
     expect(document.documentElement.lang).toBe("ur");
-    expect(screen.getByRole("heading", { name: messages.ur.customerA.find.title })).toBeInTheDocument();
-    expect(messages.ur.customerA.find.title).toMatch(/[؀-ۿ]/);
+    expect(screen.getByRole("heading", { name: messages.ur.customerA.find.heroTitle })).toBeInTheDocument();
+    expect(messages.ur.customerA.find.heroTitle).toMatch(/[؀-ۿ]/);
   });
 });
