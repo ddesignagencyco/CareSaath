@@ -24,6 +24,8 @@ export class ApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly code?: string,
+    public readonly details?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -89,10 +91,14 @@ async function send(method: string, url: string, body?: unknown): Promise<Respon
 }
 
 async function toError(res: Response): Promise<ApiError> {
-  // AllExceptionsFilter shape: { statusCode, error, message: string | string[], path, timestamp }
-  const data = (await res.json().catch(() => null)) as { message?: string | string[] } | null;
+  // AllExceptionsFilter shape: { statusCode, error, message: string | string[], code?, details?, path, timestamp }
+  const data = (await res.json().catch(() => null)) as {
+    message?: string | string[];
+    code?: string;
+    details?: Record<string, unknown>;
+  } | null;
   const message = Array.isArray(data?.message) ? data.message.join(", ") : data?.message;
-  return new ApiError(res.status, message || res.statusText || "Request failed");
+  return new ApiError(res.status, message || res.statusText || "Request failed", data?.code, data?.details);
 }
 
 async function parse<T>(res: Response): Promise<T> {

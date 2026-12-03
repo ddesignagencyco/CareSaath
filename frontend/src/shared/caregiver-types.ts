@@ -104,6 +104,9 @@ export interface MyCaregiverProfile extends CaregiverProfileRow {
   badge?: CaregiverBadge;
   /** Opted in to immediate (ASAP/emergency) requests. */
   acceptingImmediate?: boolean;
+  /** True when live app location heartbeat is fresh. */
+  locationActive?: boolean;
+  locationUpdatedAt?: string | null;
   /** Actually bookable right now: acceptingImmediate + a fresh live fix + not mid-visit/blacked out. */
   availableNow?: boolean;
 }
@@ -140,34 +143,6 @@ export interface UpdateCaregiverProfileInput {
   /** Renewed PNC registration expiry, e.g. "2028-06-30" (relevant only when licenseBody is PNC). */
   pncExpiryDate?: string;
 }
-
-/* ---- Availability -------------------------------------------------------- */
-
-export interface AvailabilityRule {
-  id: string;
-  caregiverId: string;
-  /** 0 = Sunday … 6 = Saturday. */
-  dayOfWeek: number;
-  startTime: string;
-  endTime: string;
-}
-
-export interface AvailabilityBlock {
-  id: string;
-  caregiverId: string;
-  startDate: string;
-  endDate: string;
-  reason: string | null;
-  createdAt: string;
-}
-
-export interface Availability {
-  rules: AvailabilityRule[];
-  /** Only blocks that haven't ended. */
-  blocks: AvailabilityBlock[];
-}
-
-export type AvailabilityRuleInput = Pick<AvailabilityRule, "dayOfWeek" | "startTime" | "endTime">;
 
 /* ---- Bookings & visits --------------------------------------------------- */
 
@@ -501,35 +476,68 @@ export interface NotificationPref {
   enabled: boolean;
 }
 
-/** A caregiver sub-city coverage zone — GET /caregiver/service-areas item + the public `serviceAreas` on GET /caregivers/:id. */
-export interface CaregiverServiceArea {
-  id: string;
-  city: string;
-  label: string | null;
-  /** Decimal strings. */
-  latitude: string;
-  longitude: string;
-  radiusMeters: number;
-}
-
-/** One zone for PUT /caregiver/service-areas (full replace; empty list = whole-city coverage). */
-export interface ServiceAreaInput {
-  city: string;
-  label?: string;
-  lat: number;
-  lng: number;
-  radiusMeters?: number;
-}
-
 export interface AppNotification {
   id: string;
   userId: string;
   channel: NotificationChannel;
   event: string;
+  title?: string | null;
+  body?: string | null;
   payload: Record<string, unknown>;
   status: "QUEUED" | "SENT" | "FAILED";
   sentAt: string | null;
   /** Null while unread; set when the user marks it read (POST /notifications/read). */
   readAt: string | null;
   createdAt: string;
+}
+
+/* ---- Live Urgent Care Radar ---------------------------------------------- */
+
+export type CareRequestStatus = "OPEN" | "ACCEPTED" | "CANCELLED" | "EXPIRED";
+export type CareOfferStatus = "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "WITHDRAWN";
+
+export interface CaregiverRadarOffer {
+  id: string;
+  offeredRate: number;
+  note: string | null;
+  status: CareOfferStatus;
+  expiresAt: string;
+}
+
+export interface CaregiverRadarRequest {
+  id: string;
+  specialty: Specialty;
+  offeredRate: number;
+  isUrgent: boolean;
+  bookingType: BookingType;
+  startDate: string | null;
+  endDate: string | null;
+  timeWindowStart: string | null;
+  timeWindowEnd: string | null;
+  recurrenceDays: number[];
+  visitCount: number;
+  notes: string | null;
+  lat: number;
+  lng: number;
+  city: string;
+  addressPreview: string;
+  patientFirstName: string;
+  distanceMeters: number;
+  etaMinutes: number;
+  currentRadiusMeters: number;
+  expiresAt: string;
+  createdAt: string;
+  minRatePerVisit: number | null;
+  maxRatePerVisit: number | null;
+  myOffer: CaregiverRadarOffer | null;
+}
+
+export interface CaregiverRadarResponse {
+  availableNow: boolean;
+  online?: boolean;
+  acceptingImmediate?: boolean;
+  busyUrgent?: boolean;
+  caregiverLat?: number | null;
+  caregiverLng?: number | null;
+  items: CaregiverRadarRequest[];
 }

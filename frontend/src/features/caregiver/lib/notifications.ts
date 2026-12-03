@@ -47,6 +47,33 @@ export function useDescribe(): (n: AppNotification) => NotificationView {
             href: "/caregiver/requests",
             tone: "accent",
           };
+        case "care_request.new":
+          return {
+            title: n.title?.trim() || t("events.careRequestNew.title"),
+            body:
+              typeof p.offeredRate === "number" && typeof p.etaMinutes === "number"
+                ? t("events.careRequestNew.bodyDetailed", { amount: formatMoney(p.offeredRate), min: p.etaMinutes })
+                : n.body?.trim() || t("events.careRequestNew.body"),
+            href: "/caregiver/requests",
+            tone: "accent",
+          };
+        case "care_request.won":
+          return {
+            title: t("events.careRequestWon.title"),
+            body:
+              typeof p.agreedRate === "number"
+                ? t("events.careRequestWon.bodyWithRate", { amount: formatMoney(p.agreedRate) })
+                : n.body?.trim() || t("events.careRequestWon.body"),
+            href: visit,
+            tone: "success",
+          };
+        case "care_request.closed":
+          return {
+            title: t("events.careRequestClosed.title"),
+            body: n.body?.trim() || t("events.careRequestClosed.body"),
+            href: "/caregiver/requests",
+            tone: "neutral",
+          };
         case "booking.cancelled":
           return { title: t("events.bookingCancelled.title"), body: t("events.bookingCancelled.body"), href: "/caregiver/visits", tone: "neutral" };
         case "booking.prescription.uploaded":
@@ -94,8 +121,13 @@ export function useDescribe(): (n: AppNotification) => NotificationView {
         case "caregiver.suspended":
           return { title: t("events.suspended.title"), body: t("events.suspended.body"), href: "/caregiver/status", tone: "danger" };
         default:
-          // Unknown event: show its technical name.
-          return { title: n.event.replace(/[._]/g, " "), body: "", href: null, tone: "neutral" };
+          // Prefer server-written copy if available; humanize event slug only as last resort.
+          return {
+            title: n.title?.trim() || n.event.replace(/[._]/g, " "),
+            body: n.body?.trim() ?? "",
+            href: null,
+            tone: "neutral",
+          };
       }
     },
     [t, L, f],

@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { CalendarClock, LogOut, PanelLeftClose, PanelLeftOpen, UserRound } from "lucide-react";
+import { LogOut, PanelLeftClose, PanelLeftOpen, Radio, UserRound } from "lucide-react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { usePathname, useRouter } from "next/navigation";
@@ -17,7 +17,7 @@ import { usePushNotifications } from "@shared/hooks/use-push-notifications";
 import { ProfileMenu } from "@shared/ui/profile-menu";
 import { ThemeToggle } from "@shared/ui/theme-toggle";
 import { PhotoAvatar } from "@/features/caregiver/components/profile-photo";
-import { meApi, notificationsApi, profileApi, visitsApi } from "@/features/caregiver/lib/api/caregiver";
+import { meApi, notificationsApi, profileApi, radarApi, visitsApi } from "@/features/caregiver/lib/api/caregiver";
 import { keys } from "@/features/caregiver/lib/api/keys";
 import { getSeenAt, markSeen, SEEN_EVENT, useDescribe } from "@/features/caregiver/lib/notifications";
 import { NotificationBell } from "@shared/ui/notification-bell";
@@ -75,6 +75,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   usePushNotifications(notificationsApi.pushPublicKey, notificationsApi.pushSubscribe, !!me.data);
   // Only for the avatar photo; pages share this cache entry.
   const profile = useQuery({ queryKey: keys.profile, queryFn: profileApi.get, enabled: approved });
+  const radarEnabled = approved && Boolean(profile.data?.locationActive);
+  const liveRadar = useQuery({
+    queryKey: keys.radar,
+    queryFn: radarApi.radar,
+    enabled: radarEnabled,
+    refetchInterval: 8_000,
+  });
+  const liveRadarCount = (liveRadar.data?.online ?? liveRadar.data?.availableNow) ? liveRadar.data.items.length : 0;
   const requests = useRequestCount(approved);
   const unread = useUnreadCount(approved);
   const [collapsed, toggleCollapsed] = useSidebarCollapsed("caresaath.caregiver.sidebarCollapsed");
@@ -88,6 +96,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (unauthorized) signOut();
   }, [unauthorized, signOut]);
+
+  useEffect(() => {
+    const onAccepted = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ visitId?: string }>).detail;
+      if (detail?.visitId) {
+        void client.invalidateQueries({ queryKey: keys.visits });
+        void client.invalidateQueries({ queryKey: keys.bookings });
+        router.push(`/caregiver/visits/${detail.visitId}`);
+      }
+    };
+    window.addEventListener("caresaath:offer-accepted", onAccepted);
+    return () => window.removeEventListener("caresaath:offer-accepted", onAccepted);
+  }, [client, router]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -233,13 +254,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             role={t("shell.role")}
             items={[
               { href: "/caregiver/profile", label: t("nav.profile"), icon: UserRound },
-              { href: "/caregiver/availability", label: t("nav.availability"), icon: CalendarClock },
             ]}
             onSignOut={signOut}
             renderAvatar={(size) => <PhotoAvatar name={name} photoKey={profile.data?.photoKey} size={size} />}
           />
         </div>
       </header>
+
+      {liveRadarCount > 0 && pathname !== "/caregiver" && pathname !== "/caregiver/requests" && (
+        <div className="border-b border-brand-200 bg-brand-50 px-4 py-2 text-xs font-bold text-brand-900 sm:px-6">
+          <div className="mx-auto flex max-w-[1680px] items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-2">
+              <Radio className="size-3.5 animate-pulse text-brand-600" />
+              {t("radar.floatingAlert", { count: liveRadarCount })}
+            </span>
+            <Link href="/caregiver/requests" className="rounded-full bg-brand-600 px-3 py-1 text-white hover:bg-brand-700">
+              {t("radar.openRadar")}
+            </Link>
+          </div>
+        </div>
+      )}
 
       <main className="mx-auto w-full max-w-[1680px] px-4 pt-5 pb-28 sm:px-6 lg:px-8 lg:pt-8 lg:pb-12">{children}</main>
 

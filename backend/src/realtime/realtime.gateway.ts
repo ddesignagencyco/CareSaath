@@ -11,7 +11,7 @@ import {
   WebSocketGateway,
 } from '@nestjs/websockets';
 import type { Server, Socket } from 'socket.io';
-import { UserStatus } from '../generated/prisma/client.js';
+import { BookingStatus, UserStatus } from '../generated/prisma/client.js';
 import type { UserRole } from '../generated/prisma/client.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 import { StorageService } from '../common/storage/storage.module.js';
@@ -319,10 +319,14 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     });
   }
 
-  /** The booking's other participant (customer<->caregiver), or null if the caller isn't on it. */
+  /** The booking's other participant (customer<->caregiver), only while the booking is CONFIRMED. */
   private async otherBookingParticipant(bookingId: string, userId: string): Promise<string | null> {
     const booking = await this.prisma.booking.findFirst({
-      where: { id: bookingId, OR: [{ customerId: userId }, { caregiver: { userId } }] },
+      where: {
+        id: bookingId,
+        status: BookingStatus.CONFIRMED,
+        OR: [{ customerId: userId }, { caregiver: { userId } }],
+      },
       select: { customerId: true, caregiver: { select: { userId: true } } },
     });
     if (!booking) return null;

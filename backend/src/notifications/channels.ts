@@ -45,7 +45,10 @@ export class SmsChannelAdapter implements NotificationChannelAdapter {
     if (!delivery.phone) {
       return;
     }
-    this.logger.log(`[DEV-SMS] ${delivery.phone}: ${delivery.message ?? delivery.event}`);
+    const text = delivery.title
+      ? `${delivery.title}: ${delivery.message ?? ''}`.trim()
+      : (delivery.message ?? delivery.event);
+    this.logger.log(`[DEV-SMS] ${delivery.phone}: ${text}`);
   }
 }
 
@@ -298,6 +301,46 @@ export class EmailChannelAdapter implements NotificationChannelAdapter {
         }
 
         return { facts, action: { label: actionLabel, url: actionUrl } };
+      }
+    }
+
+    // 2b. Live CareRequest events (before booking exists)
+    if (typeof payload['careRequestId'] === 'string') {
+      const careRequestId = payload['careRequestId'];
+      const careReq = await this.prisma.careRequest.findUnique({
+        where: { id: careRequestId },
+        include: {
+          patient: { select: { name: true } },
+          address: { select: { addressLine: true, city: true } },
+        },
+      });
+      if (careReq) {
+        const isCaregiver = delivery.role === UserRole.CAREGIVER;
+        const location = [careReq.address?.addressLine, careReq.address?.city].filter(Boolean).join(', ');
+        const offeredFee = `Rs ${Math.round(careReq.offeredRate / 100).toLocaleString()} / visit`;
+        const timing = careReq.isUrgent
+          ? 'Urgent · Right now'
+          : `${careReq.bookingType === 'RECURRING' ? 'Regular plan' : 'Scheduled'}${
+              careReq.startDate ? ` · ${formatDate(careReq.startDate)}` : ''
+            }${
+              careReq.timeWindowStart && careReq.timeWindowEnd
+                ? ` (${careReq.timeWindowStart} – ${careReq.timeWindowEnd})`
+                : ''
+            }`;
+        const facts: Array<[string, string | null | undefined]> = [
+          ['Service', formatSpecialty(careReq.specialty)],
+          ['Timing', timing],
+          ['Offered Fee', offeredFee],
+          ['Patient', careReq.patient?.name],
+          ['Location', location || careReq.city],
+        ];
+        return {
+          facts,
+          action: {
+            label: isCaregiver ? 'Open Live Requests' : 'View Caregiver Offers',
+            url: isCaregiver ? `${WEB_URL}/caregiver/requests` : `${WEB_URL}/customer`,
+          },
+        };
       }
     }
 

@@ -78,6 +78,72 @@ export interface NotifyInput {
 
 export type NotifyAdminsInput = Omit<NotifyInput, 'userId' | 'phone'>;
 
+/** Resolve deep-link route path for outside-app notifications (Web Push & FCM). */
+export function resolveNotificationUrl(
+  role: UserRole,
+  event: string,
+  payload: Record<string, unknown> | null | undefined,
+): string {
+  const visitId = typeof payload?.['visitId'] === 'string' ? payload['visitId'] : null;
+  const bookingId = typeof payload?.['bookingId'] === 'string' ? payload['bookingId'] : null;
+  const conversationId =
+    typeof payload?.['conversationId'] === 'string' ? payload['conversationId'] : null;
+
+  if (role === UserRole.CAREGIVER) {
+    if (
+      event === 'care_request.new' ||
+      event === 'care_request.closed' ||
+      event === 'booking.requested' ||
+      event === 'booking.prescription.uploaded'
+    ) {
+      return '/caregiver/requests';
+    }
+    if (
+      event === 'care_request.won' ||
+      event.startsWith('visit.') ||
+      event.startsWith('payment.cash.') ||
+      event === 'booking.cancelled' ||
+      event === 'booking.completed'
+    ) {
+      return visitId ? `/caregiver/visits/${visitId}` : '/caregiver/visits';
+    }
+    if (event.startsWith('payout.') || event === 'payment.paid') return '/caregiver/earnings';
+    if (event.startsWith('dispute.') || event.startsWith('safety_incident.')) {
+      return '/caregiver/reports';
+    }
+    if (event === 'review.received' || event.startsWith('caregiver.verification.')) {
+      return '/caregiver/profile';
+    }
+    if (event.startsWith('caregiver.')) return '/caregiver/status';
+    if (event === 'chat.message.new') {
+      return conversationId ? `/caregiver/messages/${conversationId}` : '/caregiver/messages';
+    }
+    return '/caregiver/notifications';
+  }
+
+  if (role === UserRole.CUSTOMER) {
+    if (event === 'care_offer.received') return '/customer';
+    if (event.startsWith('visit.') || event === 'medical_order.created' || event.startsWith('payment.cash.')) {
+      return visitId ? `/customer/visits/${visitId}` : '/customer/bookings';
+    }
+    if (event.startsWith('booking.')) {
+      return bookingId ? `/customer/bookings/${bookingId}` : '/customer/bookings';
+    }
+    if (event.startsWith('payment.')) return '/customer/account/payments';
+    if (event.startsWith('dispute.')) return '/customer/account/disputes';
+    if (event === 'chat.message.new') {
+      return conversationId ? `/customer/messages/${conversationId}` : '/customer/messages';
+    }
+    return '/customer/notifications';
+  }
+
+  if (event.startsWith('payout.')) return '/admin/payouts';
+  if (event.startsWith('dispute.')) return '/admin/disputes';
+  if (event.startsWith('safety_incident.')) return '/admin/safety';
+  if (event.startsWith('caregiver.')) return '/admin/caregivers';
+  return '/admin';
+}
+
 export class ListNotificationsQueryDto {
   @ApiPropertyOptional({ enum: NotificationChannel, description: 'Delivery channel. Defaults to PUSH, the in-app feed (one row per notification). SMS / WHATSAPP rows are delivery logs.' })
   @IsOptional()
@@ -247,12 +313,12 @@ export class NotificationsService {
         if (disabledChannels.has(adapter.channel)) {
           continue;
         }
-        const whatsappPhone =
+        const resolvedPhone =
           input.phone ?? (recipient.role !== UserRole.ADMIN ? recipient.phone : null);
-        if (adapter.channel === NotificationChannel.SMS && !input.phone) {
+        if (adapter.channel === NotificationChannel.SMS && !resolvedPhone) {
           continue;
         }
-        if (adapter.channel === NotificationChannel.WHATSAPP && !whatsappPhone) {
+        if (adapter.channel === NotificationChannel.WHATSAPP && !resolvedPhone) {
           continue;
         }
         if (adapter.channel === NotificationChannel.EMAIL && (!recipient.email || definition.skipEmail)) {
@@ -272,7 +338,11 @@ export class NotificationsService {
         });
         try {
           await adapter.send({
-            phone: adapter.channel === NotificationChannel.WHATSAPP ? whatsappPhone : input.phone,
+            phone:
+              adapter.channel === NotificationChannel.WHATSAPP ||
+              adapter.channel === NotificationChannel.SMS
+                ? resolvedPhone
+                : input.phone,
             email: recipient.email,
             title,
             message: input.message,
@@ -292,12 +362,17 @@ export class NotificationsService {
               { ...created, ...sent, readAt: null },
             );
             // ...and to their closed tabs (Web Push) and phones (FCM), fire-and-forget.
+            const url = resolveNotificationUrl(
+              recipient.role,
+              input.event,
+              input.payload as Record<string, unknown>,
+            );
             const pushPayload = {
               id: created.id,
               event: input.event,
               title,
               body: input.message ?? null,
-              data: input.payload,
+              data: { ...(input.payload as Record<string, unknown>), url },
             };
             void this.webPush?.sendToUser(input.userId, pushPayload);
             void this.nativePush?.sendToUser(input.userId, pushPayload);

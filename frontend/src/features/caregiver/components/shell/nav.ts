@@ -1,6 +1,5 @@
 import {
   Bell,
-  CalendarClock,
   CalendarRange,
   FileWarning,
   Home,
@@ -17,7 +16,6 @@ export type NavLabelKey =
   | "requests"
   | "visits"
   | "earnings"
-  | "availability"
   | "profile"
   | "notifications"
   | "reports"
@@ -43,7 +41,6 @@ export const PRIMARY: NavItem[] = [
 const MESSAGES_ITEM: NavItem = { href: "/caregiver/messages", labelKey: "messages", icon: MessagesSquare };
 
 export const SECONDARY: NavItem[] = [
-  { href: "/caregiver/availability", labelKey: "availability", icon: CalendarClock },
   { href: "/caregiver/profile", labelKey: "profile", icon: UserRound },
   { href: "/caregiver/notifications", labelKey: "notifications", icon: Bell },
   { href: "/caregiver/reports", labelKey: "reports", icon: FileWarning },
@@ -55,8 +52,8 @@ export const SIDEBAR_GROUPS: { labelKey?: NavGroupKey; items: NavItem[] }[] = [
   { items: [PRIMARY[0], MESSAGES_ITEM] },
   { labelKey: "work", items: [PRIMARY[1], PRIMARY[2]] },
   { labelKey: "money", items: [PRIMARY[3]] },
-  { labelKey: "myProfile", items: [SECONDARY[0], SECONDARY[1]] },
-  { labelKey: "updates", items: [SECONDARY[2], SECONDARY[3]] },
+  { labelKey: "myProfile", items: [SECONDARY[0]] },
+  { labelKey: "updates", items: [SECONDARY[1], SECONDARY[2]] },
 ];
 
 export const MORE: NavItem = { href: "/caregiver/more", labelKey: "more", icon: Menu };

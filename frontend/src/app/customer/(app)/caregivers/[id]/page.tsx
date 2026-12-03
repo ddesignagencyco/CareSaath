@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, BadgeCheck, Briefcase, CalendarCheck2, ChevronRight, Clock3, History, MapPin, MapPinned, Repeat, ShieldCheck, Siren } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Briefcase, CalendarCheck2, ChevronRight, Clock3, History, MapPin, Repeat, ShieldCheck, Siren } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -15,9 +15,6 @@ import { Avatar, ErrorState, Skeleton } from "@shared/ui/misc";
 import { bookingsApi } from "@/features/customer/lib/api/customer";
 import { keys } from "@/features/customer/lib/api/keys";
 import { Rating, TierBadge, useCaregiver } from "@/features/customer/components/caregiver-bits";
-
-/** Monday-first display; availability uses 0 = Sunday … 6 = Saturday. */
-const DAYS = [1, 2, 3, 4, 5, 6, 0];
 
 export default function CaregiverProfilePage() {
   const { id } = useParams<{ id: string }>();
@@ -81,6 +78,12 @@ export default function CaregiverProfilePage() {
                         {t("availableNow")}
                       </span>
                     )}
+                    {p.onActiveVisit && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-warning-50 px-2.5 py-0.5 text-xs font-semibold text-warning-800 ring-1 ring-warning-200">
+                        <span className="size-1.5 rounded-full bg-warning-500" />
+                        {t("onActiveVisit")}
+                      </span>
+                    )}
                   </div>
                   <p className="mt-0.5 text-sm font-medium text-ink-500">{L.specialty(p.specialty)}</p>
                   <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -94,6 +97,13 @@ export default function CaregiverProfilePage() {
                   </div>
                 </div>
               </div>
+
+              {p.onActiveVisit && (
+                <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-warning-200 bg-warning-50/80 p-3.5 text-sm text-warning-900">
+                  <Clock3 className="mt-0.5 size-4 shrink-0 text-warning-700" />
+                  <p>{t("onActiveVisitBanner", { name: p.user.fullName.split(" ")[0] })}</p>
+                </div>
+              )}
 
               <div className="mt-5 flex items-start gap-3 rounded-xl border border-brand-100 bg-brand-50/60 p-4">
                 <BadgeCheck className="mt-0.5 size-5 shrink-0 text-brand-600" />
@@ -114,12 +124,6 @@ export default function CaregiverProfilePage() {
                   <MapPin className="size-4 text-ink-400" />
                   <dd>{t("cities", { cities: f.list(p.serviceArea.cities) })}</dd>
                 </div>
-                {p.serviceAreas && p.serviceAreas.length > 0 && (
-                  <div className="flex items-start gap-2.5 text-ink-700 sm:col-span-2">
-                    <MapPinned className="mt-0.5 size-4 shrink-0 text-ink-400" />
-                    <dd>{t("coversAreas", { areas: f.list(p.serviceAreas.map((a) => a.label ?? a.city)) })}</dd>
-                  </div>
-                )}
               </dl>
 
               {p.bio && (
@@ -130,32 +134,23 @@ export default function CaregiverProfilePage() {
               )}
             </Card>
 
-            <Card tint={false}>
-              <CardHeader title={t("weeklyHours")} description={t("weeklyHoursHint")} />
-              <CardBody>
-                <ul className="divide-y divide-ink-100">
-                  {DAYS.map((dow) => {
-                    const wins = p.availabilityRules.filter((r) => r.dayOfWeek === dow);
-                    return (
-                      <li key={dow} className="flex items-center gap-4 py-2.5 text-sm">
-                        <span className="w-12 font-semibold text-ink-800">{f.dayOfWeek(dow)}</span>
-                        {wins.length === 0 ? (
-                          <span className="text-ink-400">{t("notAvailable")}</span>
-                        ) : (
-                          <span className="flex flex-wrap gap-2">
-                            {wins.map((w) => (
-                              <span key={w.startTime} className="tabular inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-800">
-                                <Clock3 className="size-3" /> {f.timeWindow(w.startTime, w.endTime)}
-                              </span>
-                            ))}
-                          </span>
-                        )}
+            {p.busySlots && p.busySlots.length > 0 && (
+              <Card tint={false}>
+                <CardHeader title={t("busySlotsTitle")} description={t("busySlotsHint")} />
+                <CardBody>
+                  <ul className="divide-y divide-ink-100">
+                    {p.busySlots.map((slot, idx) => (
+                      <li key={`${slot.date}-${slot.timeWindowStart}-${idx}`} className="flex items-center justify-between gap-3 py-2 text-sm">
+                        <span className="font-semibold text-ink-800">{f.longDay(slot.date)}</span>
+                        <span className="tabular inline-flex items-center gap-1 rounded-full bg-ink-100 px-2.5 py-0.5 text-xs font-semibold text-ink-700">
+                          <Clock3 className="size-3" /> {f.timeWindow(slot.timeWindowStart, slot.timeWindowEnd)}
+                        </span>
                       </li>
-                    );
-                  })}
-                </ul>
-              </CardBody>
-            </Card>
+                    ))}
+                  </ul>
+                </CardBody>
+              </Card>
+            )}
           </div>
 
           <div className="space-y-5 lg:sticky lg:top-24">
@@ -164,13 +159,30 @@ export default function CaregiverProfilePage() {
                 <span className="text-xs font-semibold uppercase tracking-wider text-ink-400">{t("perVisit")}</span>
                 <span className="tabular text-2xl font-extrabold text-ink-900">{formatMoney(p.ratePerVisit)}</span>
               </div>
-              <p className="mt-3.5 text-sm leading-relaxed text-ink-600">{t("bookHint", { name: p.user.fullName.split(" ")[0] })}</p>
-              <Link
-                href={bookHref}
-                className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-brand-600 font-semibold text-white shadow-card transition-colors hover:bg-brand-700"
-              >
-                <CalendarCheck2 className="size-4" /> {t("bookVisit")}
-              </Link>
+              {p.minRatePerVisit != null && p.maxRatePerVisit != null && p.minRatePerVisit !== p.maxRatePerVisit && (
+                <p className="mt-2 text-xs font-medium text-ink-500">
+                  {t("rateRange", { min: formatMoney(p.minRatePerVisit), max: formatMoney(p.maxRatePerVisit) })}
+                </p>
+              )}
+              <p className="mt-3.5 text-sm leading-relaxed text-ink-600">
+                {p.onActiveVisit ? t("onActiveVisitNotice") : t("bookHint", { name: p.user.fullName.split(" ")[0] })}
+              </p>
+              {p.onActiveVisit ? (
+                <button
+                  type="button"
+                  disabled
+                  className="mt-4 inline-flex h-12 w-full cursor-not-allowed items-center justify-center gap-2 rounded-full bg-ink-200 font-semibold text-ink-500"
+                >
+                  <CalendarCheck2 className="size-4" /> {t("bookDisabledOnVisit")}
+                </button>
+              ) : (
+                <Link
+                  href={bookHref}
+                  className="mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-brand-600 font-semibold text-white shadow-card transition-colors hover:bg-brand-700"
+                >
+                  <CalendarCheck2 className="size-4" /> {t("bookVisit")}
+                </Link>
+              )}
             </Card>
             <Card>
               <CardHeader title={t("safeTitle")} />
@@ -231,12 +243,22 @@ export default function CaregiverProfilePage() {
 
       {p && (
         <div className="fixed inset-x-0 bottom-[calc(64px+env(safe-area-inset-bottom))] z-20 border-t border-ink-100 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
-          <Link
-            href={bookHref}
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-brand-600 font-semibold text-white shadow-card"
-          >
-            <CalendarCheck2 className="size-4" /> {t("bookMobile", { name: p.user.fullName.split(" ")[0], price: formatMoney(p.ratePerVisit) })}
-          </Link>
+          {p.onActiveVisit ? (
+            <button
+              type="button"
+              disabled
+              className="flex h-12 w-full cursor-not-allowed items-center justify-center gap-2 rounded-lg bg-ink-200 font-semibold text-ink-500"
+            >
+              <CalendarCheck2 className="size-4" /> {t("bookDisabledOnVisit")}
+            </button>
+          ) : (
+            <Link
+              href={bookHref}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-brand-600 font-semibold text-white shadow-card"
+            >
+              <CalendarCheck2 className="size-4" /> {t("bookMobile", { name: p.user.fullName.split(" ")[0], price: formatMoney(p.ratePerVisit) })}
+            </Link>
+          )}
         </div>
       )}
     </div>

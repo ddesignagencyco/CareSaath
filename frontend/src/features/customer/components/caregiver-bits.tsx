@@ -95,6 +95,12 @@ export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQu
           <div className="mt-1.5 flex flex-wrap items-center gap-2">
             {c.badge && <TierBadge badge={c.badge} />}
             <VerifiedTag />
+            {c.onActiveVisit && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-warning-50 px-2 py-0.5 text-[11px] font-semibold text-warning-800 ring-1 ring-warning-200">
+                <span className="size-1.5 rounded-full bg-warning-500" />
+                {t("onActiveVisit")}
+              </span>
+            )}
           </div>
           <div className="mt-1.5">
             <Rating average={c.ratingAverage} count={c.ratingCount} />
@@ -132,8 +138,16 @@ export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQu
         </div>
         <div className="flex items-center gap-1.5 text-end">
           <div>
-            <p className="tabular text-lg font-extrabold text-ink-900">{formatMoney(c.ratePerVisit)}</p>
-            <p className="text-[11px] text-ink-500">{t("perVisit")}</p>
+            {c.onActiveVisit ? (
+              <span className="inline-flex items-center rounded-full bg-warning-100 px-2.5 py-1 text-[11px] font-bold text-warning-800">
+                {t("bookingDisabledOnVisit")}
+              </span>
+            ) : (
+              <>
+                <p className="tabular text-lg font-extrabold text-ink-900">{formatMoney(c.ratePerVisit)}</p>
+                <p className="text-[11px] text-ink-500">{t("perVisit")}</p>
+              </>
+            )}
           </div>
           <ChevronRight className="rtl:-scale-x-100 size-4 text-ink-300 transition-transform group-hover:translate-x-0.5 group-hover:text-brand-600" />
         </div>
@@ -143,7 +157,7 @@ export function CaregiverCard({ c, hrefQuery }: { c: CaregiverSearchItem; hrefQu
 }
 
 export function useCaregiver(id: string | undefined) {
-  return useQuery({ queryKey: [...keys.caregivers, "profile", id], queryFn: () => caregiversApi.get(id!), enabled: !!id, staleTime: 5 * 60_000 });
+  return useQuery({ queryKey: [...keys.caregivers, "profile", id], queryFn: () => caregiversApi.get(id!), enabled: !!id, staleTime: 30_000 });
 }
 
 /** Public profiles for a set of caregiver ids (bookings only carry the id). */

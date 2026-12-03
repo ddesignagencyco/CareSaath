@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AlertTriangle, ArrowLeft, ArrowRight, Check, FileText, MapPin, Plus, UploadCloud, UserRound, X, Zap } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Clock3, FileText, MapPin, Plus, UploadCloud, UserRound, X, Zap } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -17,12 +17,14 @@ import { Button } from "@shared/ui/button";
 import { Card } from "@shared/ui/card";
 import { Field, Input } from "@shared/ui/field";
 import { DatePicker } from "@shared/ui/date-picker";
+import { ConfirmDialog } from "@shared/ui/confirm-dialog";
 import { QuickTimePicker } from "@shared/ui/time-picker";
 import { Avatar, Skeleton } from "@shared/ui/misc";
 import { useToast } from "@shared/ui/toast";
 import type { Address, PatientProfile } from "@shared/caregiver-types";
-import type { CreateBookingInput, PromoQuote, PublicCaregiver } from "@shared/customer-types";
+import type { BlockingBookingSummary, CreateBookingInput, PromoQuote, PublicCaregiver } from "@shared/customer-types";
 import { Rating, useCaregiver } from "@/features/customer/components/caregiver-bits";
+import { BookingGuardBanner } from "@/features/customer/components/booking-guard-banner";
 import { AddressForm, PatientForm } from "@/features/customer/components/forms";
 import { addressesApi, bookingsApi, patientsApi, promosApi } from "@/features/customer/lib/api/customer";
 import { ApiError } from "@/features/customer/lib/api/http";
@@ -51,23 +53,13 @@ function countVisits(type: "SINGLE" | "RECURRING", start: string, end: string, w
   return out;
 }
 
-/** Days of week (0 = Sun … 6 = Sat) in the plan when the requested time falls outside the caregiver's weekly hours. */
-function outsideHours(c: PublicCaregiver, dates: string[], start: string, end: string): number[] {
-  // No weekly rules means unrestricted on the API too — never block in that case.
-  if (c.availabilityRules.length === 0) return [];
-  const off = new Set<number>();
-  for (const d of dates) {
-    const dow = new Date(`${d}T00:00:00Z`).getUTCDay();
-    const ok = c.availabilityRules.some((r) => r.dayOfWeek === dow && r.startTime <= start && r.endTime >= end);
-    if (!ok) off.add(dow);
-  }
-  return [...off];
-}
-
-/** Dates the caregiver marked unavailable (blackout), already published on the public profile. */
-function blackoutDates(c: PublicCaregiver, dates: string[]): string[] {
-  const blocks = c.availabilityBlocks ?? [];
-  return dates.filter((d) => blocks.some((b) => d >= b.startDate && d <= b.endDate));
+/** Dates in the customer's plan that overlap any of the caregiver's committed/live slots. */
+function conflictingDates(c: PublicCaregiver, dates: string[], start: string, end: string): string[] {
+  const slots = c.busySlots ?? [];
+  if (slots.length === 0) return [];
+  return dates.filter((d) =>
+    slots.some((s) => s.date === d && start < s.timeWindowEnd && end > s.timeWindowStart),
+  );
 }
 
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -130,8 +122,10 @@ export default function BookPage() {
   const caregiver = useCaregiver(id);
   const patients = useQuery({ queryKey: keys.patients, queryFn: patientsApi.list });
   const addresses = useQuery({ queryKey: keys.addresses, queryFn: addressesApi.list });
+  const guard = useQuery({ queryKey: [...keys.bookings, "active-guard"], queryFn: bookingsApi.activeGuard });
 
   const [step, setStep] = useState(0);
+  const [replaceTarget, setReplaceTarget] = useState<BlockingBookingSummary | null>(null);
   const [patientId, setPatientId] = useState<string | null>(null);
   const [addressId, setAddressId] = useState<string | null>(null);
   const [type, setType] = useState<"SINGLE" | "RECURRING">("SINGLE");
@@ -163,10 +157,12 @@ export default function BookPage() {
   const [promo, setPromo] = useState("");
   const [promoError, setPromoError] = useState<string | null>(null);
   const [applied, setApplied] = useState<PromoQuote | null>(null);
+  const [offeredPkr, setOfferedPkr] = useState("");
   const [rx, setRx] = useState<File | null>(null);
   const [rxError, setRxError] = useState<string | null>(null);
   const [adding, setAdding] = useState<"patient" | "address" | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const didInitWhenRef = useRef(false);
 
   const c = caregiver.data;
   // Urgent/ASAP is only offered when the caregiver is actually available right now
@@ -179,6 +175,28 @@ export default function BookPage() {
   const today = now ? localDayKey(now) : "";
   const nowHHmm = now ? hhmm(new Date(now)) : "";
   const earliestHHmm = now ? nextBookableTime(now) : "";
+
+  useEffect(() => {
+    if (!today || !earliestHHmm || didInitWhenRef.current) return;
+    didInitWhenRef.current = true;
+    const presetDate = search.get("date");
+    const presetFrom = search.get("from");
+    const presetTo = search.get("to");
+    const effectiveStart = presetDate || start || today;
+    if (!presetDate && !start) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time default to today on client mount
+      setStart(today);
+    }
+    if (!presetFrom && effectiveStart === today) {
+      if (earliestHHmm < nowHHmm) {
+        setFrom("23:50");
+        if (!presetTo) setTo("23:59");
+      } else {
+        setFrom(earliestHHmm);
+        if (!presetTo) setTo(plusOneHour(earliestHHmm));
+      }
+    }
+  }, [today, earliestHHmm, nowHHmm, search, start]);
 
   /** Pick the start date; when it's today, pre-fill a future window (now + 10 min,
    *  rounded to the next 5-min slot) so the customer never picks a past time. */
@@ -194,23 +212,41 @@ export default function BookPage() {
       setTo(plusOneHour(earliestHHmm));
     }
   };
+  const pickFromTime = (value: string) => {
+    setFrom(value);
+    if (value && (!to || value >= to)) {
+      setTo(plusOneHour(value));
+    }
+  };
   const maxEnd = start ? new Date(new Date(`${start}T00:00:00Z`).getTime() + MAX_RANGE_DAYS * 86_400_000).toISOString().slice(0, 10) : "";
   const dates = countVisits(type, start, end, weekdays);
   const visitCount = immediate ? 1 : dates.length;
-  const offDays = c && dates.length ? outsideHours(c, dates, from, to) : [];
-  const blocked = c && dates.length ? blackoutDates(c, dates) : [];
+  const conflicts = c && dates.length ? conflictingDates(c, dates, from, to) : [];
   const patient = patients.data?.find((p) => p.id === patientId);
   const address = addresses.data?.find((a) => a.id === addressId);
 
-  // Block BEFORE the review/submit step, so customers don't waste time filling
-  // every field only to be rejected by the same rule on final submit.
-  const availabilityError = !immediate && !!c && !!dates.length
-    ? blocked.length
-      ? t("when.blocked", { name: c.user.fullName.split(" ")[0], days: f.list(blocked) })
-      : offDays.length
-        ? t("when.unavailable", { name: c.user.fullName.split(" ")[0], days: f.list(offDays.map((d) => f.dayOfWeek(d))) })
-        : null
+  // Block BEFORE Review/Submit if the caregiver already has a confirmed/active visit on the chosen slot.
+  const availabilityError = !immediate && !!c && conflicts.length > 0
+    ? t("when.slotBusy", {
+        name: c.user.fullName.split(" ")[0],
+        days: f.list(conflicts),
+        window: f.timeWindow(from, to),
+      })
     : null;
+
+  const minFeePaisa = c ? (c.minRatePerVisit ?? c.ratePerVisit) : 0;
+  const maxFeePaisa = c?.maxRatePerVisit ?? null;
+  const parsedOfferedPaisa = offeredPkr.trim() !== "" && Number.isFinite(Number(offeredPkr))
+    ? Math.round(Number(offeredPkr) * 100)
+    : (c?.ratePerVisit ?? 0);
+  const offeredRateError = !c || offeredPkr.trim() === ""
+    ? null
+    : !Number.isFinite(parsedOfferedPaisa) || parsedOfferedPaisa < minFeePaisa
+      ? t("review.offeredMinError", { min: formatMoney(minFeePaisa) })
+      : maxFeePaisa !== null && parsedOfferedPaisa > maxFeePaisa
+        ? t("review.offeredMaxError", { max: formatMoney(maxFeePaisa) })
+        : null;
+  const effectiveOfferedRate = c && !offeredRateError ? parsedOfferedPaisa : (c?.ratePerVisit ?? 0);
 
   const whenError = immediate
     ? null
@@ -237,14 +273,23 @@ export default function BookPage() {
   const windowText = f.timeWindow(from, to);
   // Block booking a caregiver for an address outside their service area.
   const addressOutOfArea = !!(c && address && !c.serviceArea.cities.includes(address.city));
-  const stepOk = [!!patientId, !!addressId && !addressOutOfArea, !whenError && !availabilityError, !availabilityError][step];
+  const hardBlocked = !!(guard.data?.blockedByLiveVisit || guard.data?.hasUnpaidPayment);
+  const stepOk = [
+    !!patientId,
+    !!addressId && !addressOutOfArea,
+    !whenError && !availabilityError,
+    !availabilityError && !hardBlocked && !offeredRateError,
+  ][step];
 
   const book = useAction(
-    async () => {
+    async (replaceExistingBookingId?: string) => {
       const startNow = new Date();
       const startDay = localDayKey(startNow.getTime());
       const endAt = new Date(startNow.getTime() + 60 * 60_000);
       const immediateEnd = localDayKey(endAt.getTime()) !== startDay ? "23:59" : hhmm(endAt);
+      const customOffer = offeredPkr.trim() !== "" && !offeredRateError && effectiveOfferedRate !== c?.ratePerVisit
+        ? { offeredRate: effectiveOfferedRate }
+        : {};
       const payload: CreateBookingInput = immediate
         ? {
             patientId: patientId!,
@@ -256,7 +301,9 @@ export default function BookPage() {
             endDate: startDay,
             timeWindowStart: hhmm(startNow),
             timeWindowEnd: immediateEnd,
+            ...customOffer,
             ...(promo.trim() ? { promoCode: promo.trim().toUpperCase() } : {}),
+            ...(replaceExistingBookingId ? { replaceExistingBookingId } : {}),
           }
         : {
             patientId: patientId!,
@@ -267,8 +314,10 @@ export default function BookPage() {
             endDate: type === "SINGLE" ? start : end,
             timeWindowStart: from,
             timeWindowEnd: to,
+            ...customOffer,
             ...(type === "RECURRING" ? { weekdays } : {}),
             ...(promo.trim() ? { promoCode: promo.trim().toUpperCase() } : {}),
+            ...(replaceExistingBookingId ? { replaceExistingBookingId } : {}),
           };
       const booking = await bookingsApi.create(payload);
       if (rx) {
@@ -297,12 +346,22 @@ export default function BookPage() {
         setPromo("");
         setPromoError(null);
         setApplied(null);
+        setOfferedPkr("");
         setRx(null);
         setRxError(null);
+        setReplaceTarget(null);
+        didInitWhenRef.current = false;
         if (fileInput.current) fileInput.current.value = "";
         router.replace(`/customer/bookings/${b.id}`);
       },
       onError: (err) => {
+        if (err instanceof ApiError && err.code === "REPLACEABLE_BOOKING_EXISTS") {
+          const existing = (err.details as { existingBooking?: BlockingBookingSummary } | undefined)?.existingBooking;
+          if (existing) {
+            setReplaceTarget(existing);
+            return true;
+          }
+        }
         if (err instanceof ApiError && err.message.startsWith("Promo code")) {
           setPromoError(apiError(err));
           return true;
@@ -311,25 +370,33 @@ export default function BookPage() {
     },
   );
 
-  const quote = useAction(() => promosApi.quote(promo.trim().toUpperCase(), id), {
-    invalidate: [],
-    success: null,
-    onSuccess: (q) => {
-      setApplied(q);
-      setPromoError(null);
+  const quote = useAction(
+    () =>
+      promosApi.quote(
+        promo.trim().toUpperCase(),
+        id,
+        effectiveOfferedRate !== c?.ratePerVisit ? effectiveOfferedRate : undefined,
+      ),
+    {
+      invalidate: [],
+      success: null,
+      onSuccess: (q) => {
+        setApplied(q);
+        setPromoError(null);
+      },
+      onError: (err) => {
+        setApplied(null);
+        setPromoError(apiError(err));
+        return true;
+      },
     },
-    onError: (err) => {
-      setApplied(null);
-      setPromoError(apiError(err));
-      return true;
-    },
-  });
+  );
 
   if (caregiver.isError) {
     return <p className="text-sm text-danger-600">{apiError(caregiver.error)}</p>;
   }
 
-  const perVisit = c?.ratePerVisit ?? 0;
+  const perVisit = effectiveOfferedRate;
   const effectivePerVisit = applied ? applied.perVisitAfterDiscount : perVisit;
 
   return (
@@ -355,6 +422,15 @@ export default function BookPage() {
           </p>
         </Card>
       )}
+
+      {c?.onActiveVisit && (
+        <div className="flex items-start gap-2.5 rounded-2xl border border-warning-200 bg-warning-50/85 p-4 text-sm text-warning-900">
+          <Clock3 className="mt-0.5 size-4 shrink-0 text-warning-700" />
+          <p>{t("when.activeVisitNotice", { name: c.user.fullName.split(" ")[0] })}</p>
+        </div>
+      )}
+
+      <BookingGuardBanner guard={guard.data} />
 
       <ol className="grid grid-cols-4 gap-2 sm:gap-3" aria-label={t("stepsLabel")}>
         {STEPS.map((key, i) => {
@@ -512,7 +588,7 @@ export default function BookPage() {
               {type === "SINGLE" && (
                 <>
                   <Field label={t("when.arriveBetween")} required>
-                    {(fid) => <QuickTimePicker id={fid} min={start === today ? earliestHHmm || undefined : undefined} value={from} onChange={setFrom} quickLabel={t("when.quickSlots")} />}
+                    {(fid) => <QuickTimePicker id={fid} min={start === today ? earliestHHmm || undefined : undefined} value={from} onChange={pickFromTime} quickLabel={t("when.quickSlots")} />}
                   </Field>
                   <Field label={t("when.and")} required>
                     {(fid) => <QuickTimePicker id={fid} min={from || undefined} value={to} onChange={setTo} quickLabel={t("when.quickSlots")} />}
@@ -548,7 +624,7 @@ export default function BookPage() {
             {!immediate && type === "RECURRING" && (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field label={t("when.arriveBetween")} required>
-                  {(fid) => <QuickTimePicker id={fid} min={start === today ? earliestHHmm || undefined : undefined} value={from} onChange={setFrom} quickLabel={t("when.quickSlots")} />}
+                  {(fid) => <QuickTimePicker id={fid} min={start === today ? earliestHHmm || undefined : undefined} value={from} onChange={pickFromTime} quickLabel={t("when.quickSlots")} />}
                 </Field>
                 <Field label={t("when.and")} required>
                   {(fid) => <QuickTimePicker id={fid} min={from || undefined} value={to} onChange={setTo} quickLabel={t("when.quickSlots")} />}
@@ -568,12 +644,6 @@ export default function BookPage() {
                   <p className="rounded-xl bg-brand-50 px-4 py-3 text-sm text-brand-800">
                     {t.rich("when.summary", { count: dates.length, days: daysText, window: windowText, b: (chunks) => <b>{chunks}</b> })}
                   </p>
-                  {offDays.length > 0 && (
-                    <p className="flex items-start gap-2 rounded-xl bg-warning-50 px-4 py-3 text-sm text-warning-700">
-                      <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                      {t("when.offHours", { name: c?.user.fullName.split(" ")[0] ?? "", days: f.list(offDays.map((d) => f.dayOfWeek(d))) })}
-                    </p>
-                  )}
                 </div>
               ))}
           </div>
@@ -651,6 +721,36 @@ export default function BookPage() {
               {rxError && <p className="mt-1 text-sm text-danger-600">{rxError}</p>}
             </div>
 
+            {(c.minRatePerVisit != null || c.maxRatePerVisit != null) && (
+              <Field
+                label={t("review.offeredFee")}
+                error={offeredRateError}
+                hint={t("review.offeredFeeHint", {
+                  min: formatMoney(minFeePaisa),
+                  max: formatMoney(maxFeePaisa ?? c.ratePerVisit),
+                  rate: formatMoney(c.ratePerVisit),
+                })}
+              >
+                {(fid) => (
+                  <Input
+                    id={fid}
+                    type="number"
+                    inputMode="numeric"
+                    min={Math.round(minFeePaisa / 100)}
+                    max={maxFeePaisa != null ? Math.round(maxFeePaisa / 100) : undefined}
+                    dir="ltr"
+                    className="tabular"
+                    placeholder={String(Math.round(c.ratePerVisit / 100))}
+                    value={offeredPkr}
+                    onChange={(e) => {
+                      setOfferedPkr(e.target.value);
+                      setApplied(null);
+                    }}
+                  />
+                )}
+              </Field>
+            )}
+
             <Field label={t("review.promo")} error={promoError} hint={applied ? undefined : t("review.promoHint")}>
               {(fid) => (
                 <div className="flex gap-2">
@@ -715,7 +815,19 @@ export default function BookPage() {
             {tc("continue")} <ArrowRight className="rtl:-scale-x-100 size-4" />
           </Button>
         ) : (
-          <Button size="lg" loading={book.isPending} disabled={!stepOk} onClick={() => book.mutate(undefined)}>
+          <Button
+            size="lg"
+            loading={book.isPending}
+            disabled={!stepOk}
+            onClick={() => {
+              const blocking = guard.data?.blockingBooking;
+              if (blocking && !hardBlocked) {
+                setReplaceTarget(blocking);
+                return;
+              }
+              book.mutate(undefined);
+            }}
+          >
             {t("send")}
           </Button>
         )}
@@ -723,6 +835,28 @@ export default function BookPage() {
 
       {adding === "patient" && <PatientForm patient={null} onClose={() => setAdding(null)} onSaved={(p) => setPatientId(p.id)} />}
       {adding === "address" && <AddressForm address={null} onClose={() => setAdding(null)} onSaved={(a) => setAddressId(a.id)} />}
+      <ConfirmDialog
+        open={!!replaceTarget}
+        onClose={() => setReplaceTarget(null)}
+        danger
+        loading={book.isPending}
+        title={t("guard.confirmTitle")}
+        description={
+          replaceTarget
+            ? `${t("guard.confirmBody", {
+                caregiver: replaceTarget.caregiverName ?? L.specialty(replaceTarget.serviceType),
+                date: replaceTarget.startDate ? f.date(replaceTarget.startDate) : "",
+                window: f.timeWindow(replaceTarget.timeWindowStart, replaceTarget.timeWindowEnd),
+              })}${replaceTarget.type === "RECURRING" ? t("guard.confirmRecurringNote") : ""}`
+            : undefined
+        }
+        confirmLabel={t("guard.confirmAction")}
+        onConfirm={() => {
+          const targetId = replaceTarget?.id;
+          setReplaceTarget(null);
+          book.mutate(targetId);
+        }}
+      />
     </div>
   );
 }

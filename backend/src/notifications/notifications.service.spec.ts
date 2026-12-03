@@ -234,4 +234,43 @@ describe('NotificationsService', () => {
       create: { userId: 'u-1', channel: 'WHATSAPP', enabled: false },
     });
   });
+
+  it('delivers only over enabled channels using user phone fallback and includes deep-link URL on push', async () => {
+    const webPush = { sendToUser: vi.fn().mockResolvedValue(undefined) };
+    const svc = new NotificationsService(
+      prisma as never,
+      sms as never,
+      whatsapp as never,
+      push as never,
+      email as never,
+      realtime as never,
+      webPush as never,
+    );
+    prisma.user.findUnique.mockResolvedValue({
+      role: 'CAREGIVER',
+      email: 'dr@example.com',
+      phone: '+923001112233',
+    });
+    prisma.notificationPreference.findMany.mockResolvedValue([{ channel: 'EMAIL' }]);
+
+    await svc.notify({
+      userId: 'u-2',
+      event: 'care_request.won',
+      payload: { visitId: 'vis-9', careRequestId: 'req-1' },
+      message: 'Offer accepted!',
+    });
+
+    expect(push.send).toHaveBeenCalledTimes(1);
+    expect(sms.send).toHaveBeenCalledWith(
+      expect.objectContaining({ phone: '+923001112233', title: 'Your offer was accepted', message: 'Offer accepted!' }),
+    );
+    expect(email.send).not.toHaveBeenCalled();
+    expect(webPush.sendToUser).toHaveBeenCalledWith(
+      'u-2',
+      expect.objectContaining({
+        title: 'Your offer was accepted',
+        data: expect.objectContaining({ visitId: 'vis-9', url: '/caregiver/visits/vis-9' }),
+      }),
+    );
+  });
 });

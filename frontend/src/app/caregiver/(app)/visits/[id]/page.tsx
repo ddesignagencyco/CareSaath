@@ -127,7 +127,11 @@ export default function VisitDetailPage() {
   const history = v?.statusHistory ?? [];
   const medical = readableMedical(patient?.medicalContext);
   const patientName = patient?.name ?? t("patient");
-  const canMessage = Boolean(booking && v && !["DECLINED", "CANCELLED"].includes(v.status));
+  const canMessage = Boolean(
+    booking?.status === "CONFIRMED" &&
+      v &&
+      !["REQUESTED", "COMPLETED", "DECLINED", "CANCELLED"].includes(v.status),
+  );
   const destLat = address ? Number(address.latitude) : NaN;
   const destLng = address ? Number(address.longitude) : NaN;
   const hasValidDest = Number.isFinite(destLat) && Number.isFinite(destLng);

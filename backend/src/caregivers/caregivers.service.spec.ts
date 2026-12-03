@@ -174,14 +174,31 @@ describe('CaregiversService', () => {
     expect(prisma.caregiverDocument.delete).not.toHaveBeenCalled();
   });
 
-  it('clears the live GPS fix to stop sharing location entirely', async () => {
+  it('clears the live GPS fix to stop sharing location and withdraws pending urgent offers', async () => {
     prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg-1' });
+    prisma.visit.count.mockResolvedValue(0);
     prisma.caregiverProfile.update.mockResolvedValue({});
+    prisma.careOffer.findMany.mockResolvedValue([
+      { id: 'off-1', requestId: 'req-1', request: { customerId: 'cust-1' } },
+    ]);
     await expect(service.stopSharingLocation(user)).resolves.toEqual({ ok: true });
     expect(prisma.caregiverProfile.update).toHaveBeenCalledWith({
       where: { id: 'cg-1' },
-      data: { currentLat: null, currentLng: null, locationUpdatedAt: null, acceptingImmediate: false },
+      data: { currentLat: null, currentLng: null, locationUpdatedAt: null },
     });
+    expect(prisma.careOffer.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: { in: ['off-1'] }, status: 'PENDING' },
+        data: { status: 'WITHDRAWN' },
+      }),
+    );
+  });
+
+  it('refuses going offline while the caregiver has a live active visit', async () => {
+    prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg-1' });
+    prisma.visit.count.mockResolvedValue(1);
+    await expect(service.stopSharingLocation(user)).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.caregiverProfile.update).not.toHaveBeenCalled();
   });
 
   it('lists the caller\'s own strikes, most recent first', async () => {
@@ -315,104 +332,55 @@ describe('CaregiversService', () => {
     });
   });
 
-  describe('service areas', () => {
-    it('full-replaces zones and resets them to whole-city coverage on an empty list', async () => {
-      prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg-1' });
-      prisma.caregiverServiceArea.findMany.mockResolvedValue([]);
-      await service.setServiceAreas(user, { areas: [] });
-      expect(prisma.caregiverServiceArea.deleteMany).toHaveBeenCalledWith({ where: { caregiverId: 'cg-1' } });
-      expect(prisma.caregiverServiceArea.createMany).not.toHaveBeenCalled();
-    });
-
-    it('creates every zone in the replace list', async () => {
-      prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg-1' });
-      prisma.caregiverServiceArea.findMany.mockResolvedValue([]);
-      await service.setServiceAreas(user, {
-        areas: [{ city: 'Lahore', label: 'DHA', lat: 31.47, lng: 74.41, radiusMeters: 3000 }],
+  describe('public profile live busy state & pricing bracket', () => {
+    it('returns onActiveVisit, busySlots, and min/max rate bracket on getPublic', async () => {
+      prisma.caregiverProfile.findFirst.mockResolvedValue({
+        id: 'cg-1',
+        specialty: 'DOCTOR',
+        licenseBody: 'PMDC',
+        experienceYears: 5,
+        bio: null,
+        photoKey: null,
+        ratePerVisit: 300000,
+        minRatePerVisit: 250000,
+        maxRatePerVisit: 400000,
+        serviceArea: { cities: ['Lahore'] },
+        ratingAverage: '4.8',
+        ratingCount: 12,
+        badgeOverride: null,
+        acceptingImmediate: false,
+        locationUpdatedAt: null,
+        verificationStatus: 'APPROVED',
+        createdAt: new Date(),
+        user: { fullName: 'Dr. Ali' },
       });
-      expect(prisma.caregiverServiceArea.createMany).toHaveBeenCalledWith({
-        data: [
-          {
-            caregiverId: 'cg-1',
-            city: 'Lahore',
-            label: 'DHA',
-            latitude: 31.47,
-            longitude: 74.41,
-            radiusMeters: 3000,
-          },
+      prisma.visit.count.mockResolvedValue(10);
+      prisma.visit.findMany.mockResolvedValue([
+        {
+          status: 'IN_PROGRESS',
+          scheduledDate: new Date('2026-12-03T00:00:00.000Z'),
+          timeWindowStart: '14:00',
+          timeWindowEnd: '15:00',
+        },
+        {
+          status: 'CONFIRMED',
+          scheduledDate: new Date('2026-12-03T00:00:00.000Z'),
+          timeWindowStart: '17:00',
+          timeWindowEnd: '18:00',
+        },
+      ]);
+
+      const profile = await service.getPublic('cg-1');
+
+      expect(profile).toMatchObject({
+        minRatePerVisit: 250000,
+        maxRatePerVisit: 400000,
+        onActiveVisit: true,
+        busySlots: [
+          { date: '2026-12-03', timeWindowStart: '14:00', timeWindowEnd: '15:00' },
+          { date: '2026-12-03', timeWindowStart: '17:00', timeWindowEnd: '18:00' },
         ],
       });
-    });
-
-    it('adds one zone without touching the others', async () => {
-      prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg-1' });
-      prisma.caregiverServiceArea.create.mockResolvedValue({ id: 'area-1' });
-      await service.addServiceArea(user, { city: 'Lahore', lat: 31.47, lng: 74.41 });
-      expect(prisma.caregiverServiceArea.create).toHaveBeenCalledWith({
-        data: {
-          caregiverId: 'cg-1',
-          city: 'Lahore',
-          label: null,
-          latitude: 31.47,
-          longitude: 74.41,
-          radiusMeters: 5000,
-        },
-      });
-    });
-
-    it('404s removing a zone owned by another caregiver', async () => {
-      prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg-1' });
-      prisma.caregiverServiceArea.findFirst.mockResolvedValue(null);
-      await expect(service.removeServiceArea(user, 'area-1')).rejects.toBeInstanceOf(NotFoundException);
-    });
-
-    it('removes an owned zone', async () => {
-      prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg-1' });
-      prisma.caregiverServiceArea.findFirst.mockResolvedValue({ id: 'area-1' });
-      prisma.caregiverServiceArea.delete.mockResolvedValue({});
-      await expect(service.removeServiceArea(user, 'area-1')).resolves.toEqual({ ok: true });
-    });
-  });
-
-  describe('search with sub-city precision (lat/lng)', () => {
-    it('includes a caregiver with no zones for that city (whole-city coverage)', async () => {
-      prisma.caregiverProfile.findMany.mockResolvedValue([
-        { id: 'cg-1', ratingAverage: '4.5', ratingCount: 10, experienceYears: 5, serviceAreas: [] },
-      ]);
-      prisma.visit.count.mockResolvedValue(0);
-      const { result } = await service.search({ city: 'Lahore', lat: 31.52, lng: 74.35, page: 1, limit: 20 } as never);
-      expect(result.items).toHaveLength(1);
-      expect(result.total).toBe(1);
-    });
-
-    it('excludes a caregiver whose zones for that city do not reach the point', async () => {
-      prisma.caregiverProfile.findMany.mockResolvedValue([
-        {
-          id: 'cg-1',
-          ratingAverage: '4.5',
-          ratingCount: 10,
-          experienceYears: 5,
-          serviceAreas: [{ city: 'Lahore', latitude: 31.62, longitude: 74.3587, radiusMeters: 2000 }],
-        },
-      ]);
-      const { result } = await service.search({ city: 'Lahore', lat: 31.5204, lng: 74.3587, page: 1, limit: 20 } as never);
-      expect(result.items).toHaveLength(0);
-      expect(result.total).toBe(0);
-    });
-
-    it('includes a caregiver whose zone reaches the point', async () => {
-      prisma.caregiverProfile.findMany.mockResolvedValue([
-        {
-          id: 'cg-1',
-          ratingAverage: '4.5',
-          ratingCount: 10,
-          experienceYears: 5,
-          serviceAreas: [{ city: 'Lahore', latitude: 31.5204, longitude: 74.3587, radiusMeters: 2000 }],
-        },
-      ]);
-      prisma.visit.count.mockResolvedValue(0);
-      const { result } = await service.search({ city: 'Lahore', lat: 31.5204, lng: 74.3587, page: 1, limit: 20 } as never);
-      expect(result.items).toHaveLength(1);
     });
   });
 });

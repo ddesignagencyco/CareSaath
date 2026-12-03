@@ -80,6 +80,27 @@ export function useRealtime(opts: {
     socket.on("visit.location", (p?: { visitId?: string }) => {
       if (p?.visitId) queryClient.setQueryData(["visit-location", p.visitId], p);
     });
+    // Live map & radar events (scoped invalidations; never trigger full-app refetch bursts).
+    socket.on("caregiver.presence", () => {
+      void queryClient.invalidateQueries({ queryKey: ["c-caregivers"] });
+    });
+    socket.on("care_request.new", () => {
+      void queryClient.invalidateQueries({ queryKey: ["cg-radar"] });
+    });
+    socket.on("care_request.updated", () => {
+      void queryClient.invalidateQueries({ queryKey: ["cg-radar"] });
+    });
+    socket.on("care_request.closed", (p?: { acceptedByMe?: boolean; bookingId?: string; visitId?: string }) => {
+      void queryClient.invalidateQueries({ queryKey: ["cg-radar"] });
+      void queryClient.invalidateQueries({ queryKey: ["cg-bookings"] });
+      void queryClient.invalidateQueries({ queryKey: ["cg-visits"] });
+      if (p?.acceptedByMe && p.visitId && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("caresaath:offer-accepted", { detail: p }));
+      }
+    });
+    socket.on("care_offer.upsert", () => {
+      void queryClient.invalidateQueries({ queryKey: ["c-care-request"] });
+    });
     let disposed = false;
     let authErrorRetried = false;
 

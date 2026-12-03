@@ -37,14 +37,18 @@ describe('ChatService — booking scope', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('keeps a COMPLETED thread readable AND writable (chat continues after the visit)', async () => {
+  it('keeps a COMPLETED thread readable but blocks new writes once completed', async () => {
     const { service, prisma } = makeService();
     prisma.booking.findFirst.mockResolvedValue(booking('COMPLETED'));
     prisma.chatMessage.count.mockResolvedValue(0);
     prisma.chatMessage.findMany.mockResolvedValue([]);
     await expect(service.list(customer, 'b-1', { page: 1, limit: 50 })).resolves.toMatchObject({ total: 0 });
-    prisma.chatMessage.create.mockResolvedValue({ id: 'm-x', bookingId: 'b-1', senderId: 'u-cust', body: 'hi', mediaKey: null });
-    await expect(service.send(customer, 'b-1', { body: 'hi' })).resolves.toBeDefined();
+    await expect(service.send(customer, 'b-1', { body: 'hi' })).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.react(customer, 'b-1', 'm-1', { emoji: '👍' })).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.initUpload(customer, 'b-1', { filename: 'a.png', mimeType: 'image/png', totalBytes: 1 }),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.chatMessage.create).not.toHaveBeenCalled();
   });
 
   it('lets an admin read any thread', async () => {
@@ -135,6 +139,22 @@ describe('ChatService — conversations per person', () => {
     expect(conversations).toHaveLength(1);
     expect(conversations[0]).toMatchObject({
       counterpartUserId: 'u-cg', bookingIds: ['b-2', 'b-1'], activeBookingId: 'b-2', unreadCount: 3,
+    });
+  });
+
+  it('sets activeBookingId to null when all bookings with the counterpart are COMPLETED', async () => {
+    const { service, prisma } = makeService();
+    const cg = { id: 'cg-1', userId: 'u-cg', user: { fullName: 'Nurse' } };
+    prisma.booking.findMany.mockResolvedValue([
+      { id: 'b-1', status: 'COMPLETED', createdAt: new Date('2026-10-01'), customer: { id: 'u-cust', fullName: 'C' }, caregiver: cg },
+    ]);
+    prisma.chatMessage.findFirst.mockResolvedValue(null);
+    prisma.chatMessage.count.mockResolvedValue(0);
+    const conversations = await service.listConversations(customer);
+    expect(conversations[0]).toMatchObject({
+      counterpartUserId: 'u-cg',
+      bookingIds: ['b-1'],
+      activeBookingId: null,
     });
   });
 

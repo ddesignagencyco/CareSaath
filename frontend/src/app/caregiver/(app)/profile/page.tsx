@@ -24,7 +24,6 @@ import { DocumentList, DocumentUploader } from "@/features/caregiver/components/
 import { PhotoAvatar, usePhotoUrl } from "@/features/caregiver/components/profile-photo";
 import { PhotoCropModal } from "@shared/ui/photo-crop-modal";
 import { PhotoViewer } from "@shared/ui/photo-viewer";
-import { ServiceAreasCard } from "@/features/caregiver/components/service-areas-card";
 import { NotificationPrefsCard } from "@shared/notifications/notification-prefs";
 import { meApi, notificationsApi, profileApi } from "@/features/caregiver/lib/api/caregiver";
 import { keys } from "@/features/caregiver/lib/api/keys";
@@ -292,7 +291,6 @@ export default function ProfilePage() {
               </Card>
             )}
             <ProfileForm key={p.updatedAt} me={me.data} profile={p} />
-            {p.serviceArea?.cities?.includes("Lahore") && <ServiceAreasCard />}
           </div>
 
           <div className="space-y-5">

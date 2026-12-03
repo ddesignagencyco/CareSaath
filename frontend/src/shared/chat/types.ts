@@ -58,6 +58,10 @@ export interface ChatConversation {
   peerUserId?: string;
   /** The other party's real portrait URL from GET /chat/conversations. */
   photoUrl?: string | null;
+  /** True only while an active CONFIRMED booking exists with this party. */
+  canMessage?: boolean;
+  /** True only while a confirmed, non-completed visit exists for calls. */
+  canCall?: boolean;
 }
 
 /* ---- Real backend (booking-scoped, text + media) ------------------------- */

@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { profileApi, visitsApi } from "./api/caregiver";
 
 const PREF_KEY = "caresaath.caregiver.shareLocation";
 const PREF_EVENT = "caresaath:location-pref";
 
-/** Live-location sharing is on by default (needed for immediate bookings); the caregiver can opt out. */
+/** Live-location tracking preference (default on while caregiver is active in the app). */
 export function getLocationSharing(): boolean {
   try {
     return localStorage.getItem(PREF_KEY) !== "off";
@@ -15,7 +15,7 @@ export function getLocationSharing(): boolean {
   }
 }
 
-function setLocationSharing(on: boolean) {
+export function setLocationSharing(on: boolean) {
   try {
     localStorage.setItem(PREF_KEY, on ? "on" : "off");
   } catch {
@@ -24,27 +24,23 @@ function setLocationSharing(on: boolean) {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(PREF_EVENT));
 }
 
-/** Read + toggle the sharing preference; stays in sync across the app via a window event. */
+function subscribe(cb: () => void) {
+  window.addEventListener(PREF_EVENT, cb);
+  window.addEventListener("storage", cb);
+  return () => {
+    window.removeEventListener(PREF_EVENT, cb);
+    window.removeEventListener("storage", cb);
+  };
+}
+
 export function useLocationSharing(): [boolean, (on: boolean) => void] {
-  const [on, setOn] = useState(true);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time client hydrate from localStorage
-    setOn(getLocationSharing());
-    const sync = () => setOn(getLocationSharing());
-    window.addEventListener(PREF_EVENT, sync);
-    window.addEventListener("storage", sync);
-    return () => {
-      window.removeEventListener(PREF_EVENT, sync);
-      window.removeEventListener("storage", sync);
-    };
-  }, []);
+  const on = useSyncExternalStore(subscribe, getLocationSharing, () => true);
   return [on, (v: boolean) => setLocationSharing(v)];
 }
 
 /**
- * While the caregiver app is open and foregrounded AND they haven't opted out,
- * periodically share their GPS (`PATCH /caregiver/location`) so nearby families
- * can book them for an immediate (ASAP) visit. Best-effort — silent on error.
+ * While the caregiver app is open and active ("Active now"), automatically stream
+ * GPS (`PATCH /caregiver/location`) so live proximity stays current.
  */
 export function useLiveLocation(enabled: boolean) {
   const [sharing] = useLocationSharing();
@@ -58,14 +54,16 @@ export function useLiveLocation(enabled: boolean) {
           if (!stopped) profileApi.updateLocation(pos.coords.latitude, pos.coords.longitude).catch(() => undefined);
         },
         () => undefined,
-        { enableHighAccuracy: false, maximumAge: 60_000, timeout: 10_000 },
+        { enableHighAccuracy: false, maximumAge: 30_000, timeout: 10_000 },
       );
     };
     push();
-    const iv = window.setInterval(push, 90_000);
+    const iv = window.setInterval(push, 20_000);
+    document.addEventListener("visibilitychange", push);
     return () => {
       stopped = true;
       window.clearInterval(iv);
+      document.removeEventListener("visibilitychange", push);
     };
   }, [enabled, sharing]);
 }
@@ -73,15 +71,12 @@ export function useLiveLocation(enabled: boolean) {
 const activeStreams = new Map<string, { count: number; intervalId: number }>();
 
 /**
- * While a specific visit is EN_ROUTE (and the caregiver hasn't opted out), stream
- * GPS fixes to `POST /caregiver/visits/:id/location` every ~12s so the customer watches
- * the caregiver approach on their visit map. Reference-counted so multiple components
- * (AppShell + visit detail page) share a single interval. Best-effort — silent on error.
+ * While a specific visit is EN_ROUTE, stream GPS fixes to
+ * `POST /caregiver/visits/:id/location` every ~12s.
  */
 export function useVisitLocationStream(visitId: string, active: boolean) {
-  const [sharing] = useLocationSharing();
   useEffect(() => {
-    if (!active || !visitId || !sharing || typeof navigator === "undefined" || !navigator.geolocation) return;
+    if (!active || !visitId || typeof navigator === "undefined" || !navigator.geolocation) return;
 
     let entry = activeStreams.get(visitId);
     if (!entry) {
@@ -92,8 +87,6 @@ export function useVisitLocationStream(visitId: string, active: boolean) {
             visitsApi.postLocation(visitId, pos.coords.latitude, pos.coords.longitude).catch(() => undefined);
           },
           () => undefined,
-          // Low accuracy (network/WiFi) so the fix actually resolves on desktops without a GPS
-          // chip; the customer only sees an ETA, not a precise position, so this is enough.
           { enableHighAccuracy: false, maximumAge: 10_000, timeout: 10_000 },
         );
       };
@@ -115,5 +108,5 @@ export function useVisitLocationStream(visitId: string, active: boolean) {
         }
       }
     };
-  }, [visitId, active, sharing]);
+  }, [visitId, active]);
 }

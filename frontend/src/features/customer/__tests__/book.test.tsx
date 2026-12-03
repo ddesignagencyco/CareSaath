@@ -21,11 +21,15 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-function setup(locale: Locale = "en", createResponse: () => Response = () => json({ id: "bk-new" }, 201)) {
+function setup(
+  locale: Locale = "en",
+  createResponse: () => Response = () => json({ id: "bk-new" }, 201),
+  caregiverOverride = caregiver,
+) {
   if (locale === "ur") localStorage.setItem(STORAGE_KEY, "ur");
   const f = mockFetch(
     router({
-      "GET /caregivers/cg1": caregiver,
+      "GET /caregivers/cg1": caregiverOverride,
       "GET /customer/patients": [patient],
       "GET /customer/addresses": [address],
       "POST /customer/bookings": createResponse,
@@ -54,17 +58,23 @@ async function pickPatientAndAddress(s: ReturnType<typeof setup>) {
 
 // Multi-step UI flows; the first render in a worker is slow on cold start.
 describe("booking flow", { timeout: 15_000 }, () => {
-  it("can't continue without a patient, an address or a valid time window; sends a SINGLE booking with endDate = startDate", async () => {
+  it("defaults When tab to today and current hours, validates past/end times, and sends a SINGLE booking", async () => {
     const s = setup();
     await pickPatientAndAddress(s);
 
-    // When: nothing chosen yet.
-    expect(s.cont()).toBeDisabled();
+    // Defaults to today (2026-10-22) and next bookable slot (09:10 .. 10:10).
+    expect(s.field(s.b.when.date)).toHaveValue("2026-10-22");
+    expect(s.field(s.b.when.arriveBetween)).toHaveValue("09:10");
+    expect(s.field(s.b.when.and)).toHaveValue("10:10");
+    expect(s.cont()).toBeEnabled();
+
     fireEvent.change(s.field(s.b.when.date), { target: { value: "2026-10-26" } });
-    fireEvent.change(s.field(s.b.when.arriveBetween), { target: { value: "12:00" } });
+    fireEvent.change(s.field(s.b.when.and), { target: { value: "09:00" } });
+    fireEvent.change(s.field(s.b.when.arriveBetween), { target: { value: "10:00" } });
+    fireEvent.change(s.field(s.b.when.and), { target: { value: "09:00" } });
     expect(screen.getByText(s.b.errors.endTime)).toBeInTheDocument();
     expect(s.cont()).toBeDisabled();
-    fireEvent.change(s.field(s.b.when.arriveBetween), { target: { value: "10:00" } });
+    fireEvent.change(s.field(s.b.when.and), { target: { value: "11:00" } });
     fireEvent.change(s.field(s.b.when.date), { target: { value: "2026-10-20" } });
     expect(screen.getByText(s.b.errors.past)).toBeInTheDocument();
     expect(s.cont()).toBeDisabled();
@@ -95,6 +105,8 @@ describe("booking flow", { timeout: 15_000 }, () => {
 
     await s.user.click(screen.getByRole("radio", { name: s.b.when.recurring }));
     fireEvent.change(s.field(s.b.when.from), { target: { value: "2026-10-26" } });
+    fireEvent.change(s.field(s.b.when.arriveBetween), { target: { value: "10:00" } });
+    fireEvent.change(s.field(s.b.when.and), { target: { value: "11:00" } });
     expect(screen.getByText(s.b.errors.chooseEnd)).toBeInTheDocument();
     fireEvent.change(s.field(s.b.when.until), { target: { value: "2026-11-08" } });
     expect(s.cont()).toBeEnabled();
@@ -148,5 +160,39 @@ describe("booking flow", { timeout: 15_000 }, () => {
     // Editing the code clears the error.
     fireEvent.change(promo, { target: { value: "NOPEX" } });
     expect(screen.queryByText(s.M.apiErrors.Promo_code_is_not_valid)).not.toBeInTheDocument();
+  });
+
+  it("shows active-visit notice upfront, blocks overlapping busySlots on When step, and enforces min offered fee", async () => {
+    const busyCaregiver = {
+      ...caregiver,
+      onActiveVisit: true,
+      busySlots: [{ date: "2026-10-26", timeWindowStart: "10:00", timeWindowEnd: "11:00" }],
+    };
+    const s = setup("en", () => json({ id: "bk-offer" }, 201), busyCaregiver);
+    expect(await screen.findByText(/currently on another active visit/i)).toBeInTheDocument();
+
+    await pickPatientAndAddress(s);
+    fireEvent.change(s.field(s.b.when.date), { target: { value: "2026-10-26" } });
+    fireEvent.change(s.field(s.b.when.arriveBetween), { target: { value: "10:30" } });
+    fireEvent.change(s.field(s.b.when.and), { target: { value: "11:30" } });
+    expect(screen.getByText(/already has a confirmed visit overlapping/i)).toBeInTheDocument();
+    expect(s.cont()).toBeDisabled();
+
+    fireEvent.change(s.field(s.b.when.arriveBetween), { target: { value: "12:00" } });
+    fireEvent.change(s.field(s.b.when.and), { target: { value: "13:00" } });
+    expect(s.cont()).toBeEnabled();
+    await s.user.click(s.cont());
+
+    const offerInput = screen.getByLabelText(s.b.review.offeredFee);
+    fireEvent.change(offerInput, { target: { value: "1500" } });
+    expect(screen.getByText(/cannot be below the caregiver's minimum/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: s.b.send })).toBeDisabled();
+
+    fireEvent.change(offerInput, { target: { value: "2200" } });
+    expect(screen.getByRole("button", { name: s.b.send })).toBeEnabled();
+    await s.user.click(screen.getByRole("button", { name: s.b.send }));
+
+    await waitFor(() => expect(s.bookingPosts()).toHaveLength(1));
+    expect(s.bookingPosts()[0].body).toMatchObject({ offeredRate: 220000 });
   });
 });

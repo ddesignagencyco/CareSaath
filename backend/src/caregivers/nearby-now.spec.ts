@@ -79,17 +79,46 @@ describe('CaregiversService — nearby-now search', () => {
     });
   });
 
-  it('excludes caregivers whose service zones do not cover the search point (matches the booking check)', async () => {
+  it('passes imminent confirmed visit exclusion filter when pre-schedule guard is enabled', async () => {
+    const { service, prisma } = makeService();
+    prisma.caregiverProfile.findMany.mockResolvedValue([]);
+    await service.searchNearbyNow({ immediate: true, lat: 31.52, lng: 74.35, page: 1, limit: 20 });
+    expect(prisma.caregiverProfile.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          bookings: {
+            none: {
+              visits: {
+                some: expect.objectContaining({
+                  OR: expect.arrayContaining([
+                    expect.objectContaining({ status: 'CONFIRMED' }),
+                  ]),
+                }),
+              },
+            },
+          },
+        }),
+      }),
+    );
+  });
+
+  it('returns all online verified caregivers when urgentOnly=false', async () => {
     const { service, prisma } = makeService();
     prisma.caregiverProfile.findMany.mockResolvedValue([
-      // within range, but its only zone (2 km radius) is centred ~4.4 km from the point → not covered
-      candidate('zoned-away', 31.52 + 0.009, 74.35, [{ latitude: 31.52 + 0.04, longitude: 74.35, radiusMeters: 2000 }]),
-      // within range and its zone (3 km radius, centred on the point) covers the point
-      candidate('zoned-ok', 31.52 + 0.01, 74.35, [{ latitude: 31.52, longitude: 74.35, radiusMeters: 3000 }]),
+      candidate('online-sched', 31.52 + 0.009, 74.35),
     ]);
     prisma.visit.count.mockResolvedValue(0);
-    const result = await service.searchNearbyNow({ immediate: true, lat: 31.52, lng: 74.35, page: 1, limit: 20 });
-    expect(result.items.map((c) => (c as { id: string }).id)).toEqual(['zoned-ok']);
+    const result = await service.searchNearbyNow({
+      immediate: true,
+      urgentOnly: false,
+      lat: 31.52,
+      lng: 74.35,
+      page: 1,
+      limit: 20,
+    });
+    expect(result.total).toBe(1);
+    const where = prisma.caregiverProfile.findMany.mock.calls[0]![0].where;
+    expect(where).not.toHaveProperty('acceptingImmediate');
   });
 });
 
@@ -105,7 +134,6 @@ describe('CaregiversService — available now', () => {
   it('is false while on a visit, true otherwise', async () => {
     const { service, prisma } = makeService();
     const profile = { id: 'cg', acceptingImmediate: true, locationUpdatedAt: new Date(), verificationStatus: 'APPROVED' as const };
-    prisma.availabilityBlock.count.mockResolvedValue(0);
     prisma.visit.count.mockResolvedValueOnce(1);
     await expect(service.isAvailableNow(profile)).resolves.toBe(false);
     prisma.visit.count.mockResolvedValueOnce(0);
@@ -116,5 +144,25 @@ describe('CaregiversService — available now', () => {
     const { service, prisma } = makeService();
     prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg', verificationStatus: 'PENDING' });
     await expect(service.setAvailableNow(cgUser, { available: true })).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('sets acceptingImmediate=false without clearing live location when emergency visits are turned off', async () => {
+    const { service, prisma } = makeService();
+    const fixAt = new Date();
+    prisma.caregiverProfile.findUnique.mockResolvedValue({ id: 'cg', verificationStatus: 'APPROVED' });
+    prisma.caregiverProfile.update.mockResolvedValue({
+      id: 'cg',
+      acceptingImmediate: false,
+      locationUpdatedAt: fixAt,
+      verificationStatus: 'APPROVED',
+    });
+
+    const res = await service.setAvailableNow(cgUser, { available: false });
+    expect(res).toEqual({ acceptingImmediate: false, availableNow: false, locationUpdatedAt: fixAt });
+    expect(prisma.caregiverProfile.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { acceptingImmediate: false },
+      }),
+    );
   });
 });

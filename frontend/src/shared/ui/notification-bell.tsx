@@ -6,6 +6,7 @@ import { Bell, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useFmt } from "@shared/i18n/use-fmt";
+import { NotificationToneBadge } from "@shared/ui/notification-tone-badge";
 import type { AppNotification } from "@shared/caregiver-types";
 
 /** Describe() output; matches the per-section NotificationView shape structurally. */
@@ -15,14 +16,6 @@ export interface NotificationView {
   href: string | null;
   tone: "brand" | "accent" | "danger" | "success" | "neutral";
 }
-
-const DOT: Record<NotificationView["tone"], string> = {
-  brand: "bg-brand-500",
-  accent: "bg-accent-500",
-  danger: "bg-danger-600",
-  success: "bg-success-600",
-  neutral: "bg-ink-300",
-};
 
 interface Labels {
   /** Dropdown heading + "view all" footer. */
@@ -169,7 +162,7 @@ export function NotificationBell({
                   const isNew = !n.readAt && n.createdAt > seenBefore;
                   const inner = (
                     <>
-                      <span className={clsx("mt-1.5 size-2.5 shrink-0 rounded-full", DOT[v.tone], !isNew && "opacity-40")} aria-hidden />
+                      <NotificationToneBadge tone={v.tone} unread={isNew} size="sm" />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-baseline justify-between gap-3">
                           <span className={clsx("text-sm", isNew ? "font-bold text-ink-900" : "font-semibold text-ink-700")}>{v.title}</span>

@@ -21,10 +21,15 @@ import type {
   Visit,
 } from "@shared/caregiver-types";
 import type {
+  AcceptCareOfferResult,
   AddressInput,
+  CareFeeGuide,
+  CareRequestDetail,
   CaregiverSearchItem,
+  CreateCareRequestInput,
   NearbyCaregiver,
   CreateBookingInput,
+  CustomerBookingGuard,
   CustomerBookingListItem,
   CustomerPayment,
   CustomerPaymentWithVisit,
@@ -113,20 +118,35 @@ export const caregiversApi = {
       timeWindowEnd?: string;
     },
   ) => http.get<Paginated<CaregiverSearchItem>>("/caregivers", q),
-  /** GET /caregivers/nearby?lat&lng&specialty — nearby-now (emergency) search, nearest first (auth required). */
-  nearbyNow: (lat: number, lng: number, specialty?: Specialty) =>
-    http.get<Paginated<NearbyCaregiver>>("/caregivers/nearby", { lat, lng, limit: 20, ...(specialty ? { specialty } : {}) }),
+  /** GET /caregivers/nearby?lat&lng&specialty&radiusMeters&urgentOnly — nearby online search, nearest first (auth required). */
+  nearbyNow: (
+    lat: number,
+    lng: number,
+    specialty?: Specialty,
+    radiusMeters?: number,
+    urgentOnly?: boolean,
+  ) =>
+    http.get<Paginated<NearbyCaregiver>>("/caregivers/nearby", {
+      lat,
+      lng,
+      limit: 50,
+      ...(specialty ? { specialty } : {}),
+      ...(radiusMeters ? { radiusMeters } : {}),
+      ...(urgentOnly !== undefined ? { urgentOnly } : {}),
+    }),
   /** GET /caregivers/:id (public profile) */
   get: (id: string) => (http.get<PublicCaregiver>(`/caregivers/${id}`)),
 };
 
 export const promosApi = {
-  /** GET /promos/quote?code=&caregiverId= — preview a promo discount before booking. */
-  quote: (code: string, caregiverId: string) =>
-    http.get<PromoQuote>("/promos/quote", { code, caregiverId }),
+  /** GET /promos/quote?code=&caregiverId=&offeredRate= — preview a promo discount before booking. */
+  quote: (code: string, caregiverId: string, offeredRate?: number) =>
+    http.get<PromoQuote>("/promos/quote", { code, caregiverId, ...(offeredRate ? { offeredRate } : {}) }),
 };
 
 export const bookingsApi = {
+  /** GET /customer/bookings/active-guard */
+  activeGuard: () => http.get<CustomerBookingGuard>("/customer/bookings/active-guard"),
   /** POST /customer/bookings */
   create: (dto: CreateBookingInput) => (http.post<BookingDetail>("/customer/bookings", dto)),
   /** GET /customer/bookings?status=&group=&q=&page=&limit= (group tab: active|waiting|past|all; q: caregiver/patient name) */
@@ -268,4 +288,24 @@ export const notificationsApi = {
   /** POST /notifications/push/subscribe — store this browser's push subscription. */
   pushSubscribe: (sub: { endpoint: string; keys: { p256dh: string; auth: string } }) =>
     http.post<unknown>("/notifications/push/subscribe", sub).then(() => undefined),
+};
+
+export const careRequestsApi = {
+  /** GET /customer/care-requests/fee-guide */
+  feeGuide: (specialty: Specialty, city?: string) =>
+    http.get<CareFeeGuide>("/customer/care-requests/fee-guide", { specialty, ...(city ? { city } : {}) }),
+  /** POST /customer/care-requests */
+  create: (dto: CreateCareRequestInput) => http.post<CareRequestDetail>("/customer/care-requests", dto),
+  /** GET /customer/care-requests/active */
+  getActive: () => http.get<CareRequestDetail | null>("/customer/care-requests/active"),
+  /** GET /customer/care-requests/:id */
+  get: (id: string) => http.get<CareRequestDetail>(`/customer/care-requests/${id}`),
+  /** PATCH /customer/care-requests/:id/rate */
+  boostRate: (id: string, offeredRate: number) =>
+    http.patch<CareRequestDetail>(`/customer/care-requests/${id}/rate`, { offeredRate }),
+  /** POST /customer/care-requests/:id/cancel */
+  cancel: (id: string) => http.post<{ ok: true }>(`/customer/care-requests/${id}/cancel`, {}),
+  /** POST /customer/care-requests/:id/offers/:offerId/accept */
+  acceptOffer: (requestId: string, offerId: string) =>
+    http.post<AcceptCareOfferResult>(`/customer/care-requests/${requestId}/offers/${offerId}/accept`, {}),
 };

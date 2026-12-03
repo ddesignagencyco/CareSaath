@@ -369,12 +369,19 @@ await prisma.visit.deleteMany({ where: { booking: { customerId: { in: customerId
 await prisma.prescriptionDocument.deleteMany({
   where: { booking: { customerId: { in: customerIds } } },
 });
+await prisma.careOffer.deleteMany({
+  where: {
+    OR: [
+      { caregiverId: { in: caregiverProfileIds } },
+      { request: { customerId: { in: customerIds } } },
+    ],
+  },
+});
+await prisma.careRequest.deleteMany({ where: { customerId: { in: customerIds } } });
 await prisma.booking.deleteMany({ where: { customerId: { in: customerIds } } });
 await prisma.patientProfile.deleteMany({ where: { ownerUserId: { in: customerIds } } });
 await prisma.address.deleteMany({ where: { userId: { in: customerIds } } });
 await prisma.payoutRequest.deleteMany({ where: { caregiverId: { in: caregiverProfileIds } } });
-await prisma.availabilityRule.deleteMany({ where: { caregiverId: { in: caregiverProfileIds } } });
-await prisma.availabilityBlock.deleteMany({ where: { caregiverId: { in: caregiverProfileIds } } });
 await prisma.caregiverDocument.deleteMany({ where: { caregiverId: { in: caregiverProfileIds } } });
 await prisma.credentialReview.deleteMany({ where: { caregiverId: { in: caregiverProfileIds } } });
 await prisma.payoutAccount.deleteMany({ where: { caregiverId: { in: caregiverProfileIds } } });
@@ -447,21 +454,12 @@ const bilalHome = await prisma.address.create({
 console.log('Seeded patients and addresses');
 
 // ===========================================================================
-// 4. Caregiver-side data: availability, documents, reviews, payouts
+// 4. Caregiver-side data: documents, reviews, payouts
 // ===========================================================================
 
 for (let i = 0; i < caregiverProfiles.length; i++) {
   const profile = caregiverProfiles[i];
   const caregiver = CAREGIVERS[i];
-
-  await prisma.availabilityRule.createMany({
-    data: Array.from({ length: 7 }, (_, day) => ({
-      caregiverId: profile.id,
-      dayOfWeek: day,
-      startTime: '09:00',
-      endTime: '17:00',
-    })),
-  });
 
   await prisma.caregiverDocument.create({
     data: {
@@ -505,7 +503,7 @@ for (let i = 0; i < caregiverProfiles.length; i++) {
   });
 }
 
-console.log('Seeded caregiver availability, documents and payout accounts');
+console.log('Seeded caregiver documents and payout accounts');
 
 // ===========================================================================
 // 5. Bookings + visits across every lifecycle status

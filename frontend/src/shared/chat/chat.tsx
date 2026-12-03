@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowLeft, Ban, Check, CheckCheck, ChevronLeft, ChevronRight, CornerUpLeft, Download, FileText, ImageIcon, Mic, MicOff, Paperclip, Pause, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Play, Send, Smile, Trash2, Video, X } from "lucide-react";
+import { ArrowLeft, Ban, Check, CheckCheck, ChevronLeft, ChevronRight, CornerUpLeft, Download, FileText, ImageIcon, Lock, Mic, MicOff, Paperclip, Pause, Phone, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Play, Send, Smile, Trash2, Video, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useFmt } from "@shared/i18n/use-fmt";
@@ -193,6 +193,7 @@ function MessageBubble({
   replyTo,
   active,
   below,
+  readOnly,
   scrollRef,
   onOpenActions,
   onReply,
@@ -206,6 +207,7 @@ function MessageBubble({
   replyTo?: ChatMessage;
   active: boolean;
   below: boolean;
+  readOnly?: boolean;
   scrollRef: RefObject<HTMLDivElement | null>;
   onOpenActions: (id: string | null, below?: boolean) => void;
   onReply: (m: ChatMessage) => void;
@@ -363,7 +365,7 @@ function MessageBubble({
           </div>
         )}
 
-        {active && (
+        {active && !readOnly && (
           <div className={clsx("absolute z-10 flex items-center gap-1 rounded-full bg-white p-1 shadow-pop ring-1 ring-ink-100", below ? "top-full mt-2" : "-top-11", mine ? "end-0" : "start-0")}>
             {QUICK_REACTIONS.map((e) => (
               <button
@@ -408,14 +410,16 @@ function MessageBubble({
       </div>
 
       {/* Actions trigger (hover on desktop, faint-but-tappable on touch) */}
-      <button
-        type="button"
-        aria-label={t("messageActions")}
-        onClick={toggle}
-        className="mb-1 flex size-7 shrink-0 items-center justify-center rounded-full text-ink-400 opacity-40 transition hover:bg-ink-100 hover:opacity-100 group-hover:opacity-100"
-      >
-        <Smile className="size-4" />
-      </button>
+      {!readOnly && (
+        <button
+          type="button"
+          aria-label={t("messageActions")}
+          onClick={toggle}
+          className="mb-1 flex size-7 shrink-0 items-center justify-center rounded-full text-ink-400 opacity-40 transition hover:bg-ink-100 hover:opacity-100 group-hover:opacity-100"
+        >
+          <Smile className="size-4" />
+        </button>
+      )}
     </div>
   );
 }
@@ -905,12 +909,15 @@ export function ChatThread({
   const endRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const byId = useMemo(() => new Map(conversation.messages.map((m) => [m.id, m])), [conversation.messages]);
+  const canMessage = conversation.canMessage ?? true;
+  const canCall = Boolean(canMessage && (conversation.canCall ?? conversation.visitId));
   const [call, setCall] = useState<{ video: boolean } | null>(null);
   // Real WebRTC when the call engine is mounted and we know the visit + the other party's user id
   // (caregiver → family); otherwise fall back to the demo overlay.
   const callCtx = useCallOptional();
   // Audio-only: video calling is disabled product-wide.
   const placeCall = () => {
+    if (!canCall) return;
     if (callCtx && conversation.visitId && conversation.peerUserId) {
       callCtx.startCall({ visitId: conversation.visitId, calleeId: conversation.peerUserId, peerName: conversation.name, peerPhotoUrl: conversation.photoUrl, video: false });
     } else {
@@ -958,9 +965,11 @@ export function ChatThread({
             <span className="block text-xs text-ink-500">{conversation.online ? t("online") : conversation.role}</span>
           </span>
         </button>
-        <button type="button" aria-label={t("voiceCall")} onClick={placeCall} className="flex size-10 shrink-0 items-center justify-center rounded-full text-ink-500 hover:bg-ink-50 hover:text-brand-600">
-          <Phone className="size-5" />
-        </button>
+        {canCall && (
+          <button type="button" aria-label={t("voiceCall")} onClick={placeCall} className="flex size-10 shrink-0 items-center justify-center rounded-full text-ink-500 hover:bg-ink-50 hover:text-brand-600">
+            <Phone className="size-5" />
+          </button>
+        )}
       </header>
 
       <div ref={scrollRef} className="flex-1 space-y-2 overflow-y-auto bg-ink-25 p-3 sm:p-4" onClick={() => actionsFor && setActionsFor(null)}>
@@ -971,6 +980,7 @@ export function ChatThread({
             replyTo={m.replyToId ? byId.get(m.replyToId) : undefined}
             active={actionsFor === m.id}
             below={actionsBelow}
+            readOnly={!canMessage}
             scrollRef={scrollRef}
             onOpenActions={openActions}
             onReply={setReplyTo}
@@ -984,7 +994,14 @@ export function ChatThread({
         <div ref={endRef} />
       </div>
 
-      <Composer onSend={(input) => onSend(conversation.id, input)} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} />
+      {canMessage ? (
+        <Composer onSend={(input) => onSend(conversation.id, input)} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} />
+      ) : (
+        <div className="flex items-center justify-center gap-2 border-t border-ink-100 bg-ink-25 px-4 py-3 text-center text-xs font-medium text-ink-500">
+          <Lock className="size-3.5 shrink-0 text-ink-400" />
+          <span>{t("closedNotice")}</span>
+        </div>
+      )}
 
       {galleryOpen && <MediaGallery conversation={conversation} onClose={() => setGalleryOpen(false)} onOpenMedia={openMedia} onOpenDoc={openDoc} />}
       {call && <CallOverlay name={conversation.name} peerId={conversation.peerUserId} video={call.video} onEnd={() => setCall(null)} />}

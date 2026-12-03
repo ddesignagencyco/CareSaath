@@ -255,6 +255,7 @@ describe('VisitsService transitions', () => {
     const result = await service.requestCheckInOtp(caregiver, 'v-1');
 
     expect(result.sentTo).toBe('+923000000001');
+    expect((result as { devCode?: string }).devCode).toBeUndefined();
     expect(redis.client.set).toHaveBeenCalled();
     expect(sms.sendOtp).toHaveBeenCalledWith(
       '+923000000001',
@@ -607,5 +608,49 @@ describe('VisitsService transitions', () => {
     await service.submitNote(caregiver, 'v-1', { summary: 'done' });
 
     expect(prisma.booking.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('blocks starting EN_ROUTE on a second visit while another visit is active or CHECKED_OUT', async () => {
+    prisma.visit.count.mockResolvedValue(1);
+    await expect(service.enRoute(caregiver, 'v-2')).rejects.toThrow(/pending checkout/);
+    expect(prisma.visit.update).not.toHaveBeenCalled();
+  });
+
+  it('re-checks active visits inside the enRoute transaction lock to block double-start races', async () => {
+    prisma.visit.count.mockResolvedValue(0);
+    prisma.visit.findFirst.mockResolvedValue(visitFixture({ id: 'v-2', bookingId: 'b-2', status: 'CONFIRMED' }));
+    prisma.visit.findUnique.mockResolvedValue({
+      ...visitFixture({ id: 'v-2', bookingId: 'b-2', status: 'CONFIRMED' }),
+      booking: {
+        ...visitFixture().booking,
+        caregiver: { id: 'cg-1', userId: 'u-cg', user: { fullName: 'Dr. Test' } },
+      },
+    });
+    prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => unknown) =>
+      cb({
+        $executeRaw: vi.fn().mockResolvedValue(0),
+        visit: { count: vi.fn().mockResolvedValue(1), update: vi.fn() },
+        visitStatusHistory: { create: vi.fn() },
+      }),
+    );
+
+    await expect(service.enRoute(caregiver, 'v-2')).rejects.toThrow(/active visit or pending checkout/);
+  });
+
+  it('blocks starting travel (enRoute) more than 30 minutes before a future scheduled visit', async () => {
+    const futureDate = new Date(Date.now() + 3 * 24 * 3600_000);
+    const futureVisit = {
+      ...visitFixture({ id: 'v-future', status: 'CONFIRMED', scheduledDate: futureDate, timeWindowStart: '09:00' }),
+      booking: {
+        ...visitFixture().booking,
+        isImmediate: false,
+        caregiver: { id: 'cg-1', userId: 'u-cg', user: { fullName: 'Dr. Test' } },
+      },
+    };
+    prisma.visit.count.mockResolvedValue(0);
+    prisma.visit.findFirst.mockResolvedValue(futureVisit);
+    prisma.visit.findUnique.mockResolvedValue(futureVisit);
+
+    await expect(service.enRoute(caregiver, 'v-future')).rejects.toThrow(/start travel only 30 minutes before/i);
   });
 });

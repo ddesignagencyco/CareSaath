@@ -91,12 +91,13 @@ describe('ChatService', () => {
     expect(realtime.entityUpdated).toHaveBeenCalledWith({ users: ['u-cust'] }, expect.anything());
   });
 
-  it('still lets both parties send after the booking is COMPLETED (chat stays open post-visit)', async () => {
-    const { service, prisma, realtime } = makeService();
+  it('blocks sending once the booking is COMPLETED (read-only after visit completes)', async () => {
+    const { service, prisma } = makeService();
     prisma.booking.findFirst.mockResolvedValue({ ...booking, status: 'COMPLETED' });
-    prisma.chatMessage.create.mockResolvedValue({ id: 'msg-3', bookingId: 'b-1', senderId: 'u-cust', body: 'hi', mediaKey: null });
-    await service.send(customer, 'b-1', { body: 'hi' });
-    expect(realtime.entityUpdated).toHaveBeenCalled();
+    await expect(service.send(customer, 'b-1', { body: 'hi' })).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    expect(prisma.chatMessage.create).not.toHaveBeenCalled();
   });
 
   it('rejects sending on a cancelled/declined booking (never opened)', async () => {

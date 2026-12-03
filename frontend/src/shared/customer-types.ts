@@ -3,8 +3,9 @@
  * bookings, payments), derived from the backend service code.
  * Dates are ISO strings; Decimals are strings; money is integer paisa.
  */
-import type { AvailabilityRule, Booking, CaregiverVisitDetail, PaymentMethod, PaymentStatus, PatientRelation, Visit } from "./caregiver-types";
+import type { Booking, CaregiverVisitDetail, PaymentMethod, PaymentStatus, PatientRelation, Visit } from "./caregiver-types";
 import type { CaregiverBadge, LicenseBody, PayoutStatus, Specialty } from "./types";
+import type { BookingType } from "./caregiver-types";
 
 /* ---- Public caregiver directory (GET /caregivers, @Public) -------------- */
 
@@ -13,6 +14,8 @@ export interface CaregiverSearchItem {
   id: string;
   specialty: Specialty;
   ratePerVisit: number;
+  minRatePerVisit?: number | null;
+  maxRatePerVisit?: number | null;
   experienceYears: number | null;
   bio: string | null;
   ratingAverage: string;
@@ -23,6 +26,8 @@ export interface CaregiverSearchItem {
   photoUrl: string | null;
   /** Ranking tier, computed by the backend on every read. */
   badge?: CaregiverBadge;
+  /** True while the caregiver has an active/pending-checkout visit right now. */
+  onActiveVisit?: boolean;
 }
 
 /** GET /caregivers/:id */
@@ -33,19 +38,24 @@ export interface NearbyCaregiver extends CaregiverSearchItem {
   /** Rough minutes to reach the customer at an average speed. */
   etaMinutes: number;
   availableNow: boolean;
+  lat?: number;
+  lng?: number;
+}
+
+export interface BusySlot {
+  date: string;
+  timeWindowStart: string;
+  timeWindowEnd: string;
 }
 
 export interface PublicCaregiver extends CaregiverSearchItem {
-  licenseNumber: string;
+  licenseNumber?: string;
   licenseBody: LicenseBody;
   createdAt: string;
   /** True when the caregiver is opted in for immediate visits with a fresh live fix right now. */
   availableNow?: boolean;
-  availabilityRules: Pick<AvailabilityRule, "dayOfWeek" | "startTime" | "endTime">[];
-  /** Upcoming blackout ranges (YYYY-MM-DD) from the public profile; checked before submit. */
-  availabilityBlocks?: { startDate: string; endDate: string; reason?: string | null }[];
-  /** Sub-city coverage zones; an empty list means the caregiver covers their service cities in full. */
-  serviceAreas?: { city: string; label: string | null; latitude: string; longitude: string; radiusMeters: number }[];
+  /** Today/future confirmed or live visit windows for conflict pre-checks on the booking screen. */
+  busySlots?: BusySlot[];
 }
 
 /* ---- Patients & addresses ------------------------------------------------ */
@@ -89,6 +99,43 @@ export interface CreateBookingInput {
    */
   weekdays?: number[];
   promoCode?: string;
+  replaceExistingBookingId?: string;
+  /** Customer-offered fee per visit (paisa), constrained by the caregiver bracket. */
+  offeredRate?: number;
+}
+
+export interface BlockingBookingSummary {
+  id: string;
+  status: "REQUESTED" | "CONFIRMED";
+  type: "SINGLE" | "RECURRING";
+  serviceType: Specialty;
+  caregiverName: string | null;
+  patientName: string;
+  startDate: string;
+  endDate: string;
+  timeWindowStart: string;
+  timeWindowEnd: string;
+  isImmediate: boolean;
+  hasLiveVisit: boolean;
+}
+
+export interface CustomerBookingGuard {
+  hasUnpaidPayment: boolean;
+  unpaidVisitId: string | null;
+  blockedByLiveVisit: boolean;
+  liveVisitId: string | null;
+  liveBookingId: string | null;
+  openCareRequest?: { id: string; specialty: Specialty; offeredRate: number; expiresAt: string } | null;
+  blockingBooking: BlockingBookingSummary | null;
+  regularPlan?: {
+    id: string;
+    serviceType: Specialty;
+    caregiverName: string | null;
+    startDate: string;
+    endDate: string;
+    timeWindowStart: string;
+    timeWindowEnd: string;
+  } | null;
 }
 
 /** GET /customer/bookings item: booking + visits only. */
@@ -177,4 +224,93 @@ export interface ReviewInput {
   /** 1–5 */
   rating: number;
   comment?: string;
+}
+
+/* ---- Live Urgent Care Requests & Offer Bidding ------------------------- */
+
+export interface CreateCareRequestInput {
+  patientId: string;
+  addressId: string;
+  specialty: Specialty;
+  offeredRate: number;
+  isUrgent?: boolean;
+  bookingType?: BookingType;
+  startDate?: string;
+  endDate?: string;
+  timeWindowStart?: string;
+  timeWindowEnd?: string;
+  recurrenceDays?: number[];
+  notes?: string;
+}
+
+export interface CareOfferItem {
+  id: string;
+  caregiverId: string;
+  offeredRate: number;
+  etaMinutes: number;
+  distanceMeters: number;
+  note: string | null;
+  status: "PENDING" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "WITHDRAWN";
+  expiresAt: string;
+  createdAt: string;
+  caregiver: {
+    id: string;
+    fullName: string;
+    specialty: Specialty;
+    experienceYears: number | null;
+    ratingAverage: string;
+    ratingCount: number;
+    photoUrl: string | null;
+    badge?: CaregiverBadge;
+  };
+}
+
+export interface CareRequestDetail {
+  id: string;
+  customerId: string;
+  patientId: string;
+  addressId: string;
+  specialty: Specialty;
+  offeredRate: number;
+  isUrgent: boolean;
+  bookingType: BookingType;
+  startDate: string | null;
+  endDate: string | null;
+  timeWindowStart: string | null;
+  timeWindowEnd: string | null;
+  recurrenceDays: number[];
+  visitCount: number;
+  notes: string | null;
+  lat: number;
+  lng: number;
+  city: string;
+  currentRadiusMeters: number;
+  maxRadiusMeters: number;
+  status: "OPEN" | "ACCEPTED" | "CANCELLED" | "EXPIRED";
+  acceptedOfferId: string | null;
+  bookingId: string | null;
+  expiresAt: string;
+  createdAt: string;
+  patient: { id: string; name: string } | null;
+  address: { id: string; label: string | null; addressLine: string; city: string } | null;
+  offers: CareOfferItem[];
+  onlineNotifiedCount?: number;
+}
+
+export interface AcceptCareOfferResult {
+  requestId: string;
+  offerId: string;
+  bookingId: string;
+  visitId: string;
+  agreedRate: number;
+}
+
+export interface CareFeeGuide {
+  specialty: Specialty;
+  minRate: number;
+  maxRate: number;
+  suggestedRate: number;
+  presets: number[];
+  caregiverCount: number;
+  rateBands?: Array<{ min: number; max: number }>;
 }

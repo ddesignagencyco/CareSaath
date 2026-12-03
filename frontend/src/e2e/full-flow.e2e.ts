@@ -103,7 +103,7 @@ describe("CareSaath live flow — all roles", () => {
     });
   });
 
-  it("caregiver: onboarding, documents, availability", async () => {
+  it("caregiver: onboarding and documents", async () => {
     ctx.care = createUser("CUSTOMER", "E2E Caregiver"); // a caregiver signs up as a user first
     signIn("caregiver", ctx.care);
     await step("Caregiver", "POST /caregiver/register", async () => {
@@ -127,13 +127,6 @@ describe("CareSaath live flow — all roles", () => {
       ctx.documentId = doc.id;
       expectThat(!!doc.id, "no document id");
     });
-    await step("Caregiver", "PUT /caregiver/availability", () =>
-      caregiver.availabilityApi.put([
-        { dayOfWeek: 1, startTime: "09:00", endTime: "17:00" },
-        { dayOfWeek: 3, startTime: "09:00", endTime: "17:00" },
-        { dayOfWeek: 5, startTime: "09:00", endTime: "17:00" },
-      ]),
-    );
     await step("Caregiver", "GET /caregiver/profile = PENDING", async () => {
       const p = await caregiver.profileApi.get();
       expectThat(p.verificationStatus === "PENDING", `status ${p.verificationStatus}`);

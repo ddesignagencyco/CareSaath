@@ -62,6 +62,7 @@ import { SmsService } from '../auth/sms.service.js';
 import { PlatformConfigModule, ConfigService } from '../config/platform-config.module.js';
 import { CaregiversModule, CaregiversService } from '../caregivers/caregivers.module.js';
 import { distanceMeters } from '../common/geo.js';
+import { scheduledVisitInstant } from '../common/pakistan-time.js';
 
 /** FR-CG7 check-in OTP verification limits. */
 const CHECKIN_OTP_MAX_ATTEMPTS = 5;
@@ -129,13 +130,17 @@ const OPEN_VISIT_STATUSES: VisitStatus[] = [
   VisitStatus.CHECKED_OUT,
 ];
 
+/** Active or pending-completion visits: caregiver cannot start another visit while one is open here. */
+const BLOCKING_ACTIVE_VISIT_STATUSES: VisitStatus[] = [
+  VisitStatus.EN_ROUTE,
+  VisitStatus.CHECKED_IN,
+  VisitStatus.IN_PROGRESS,
+  VisitStatus.CHECKED_OUT,
+];
+
 /** Combine a visit's scheduled date with its time-window start (Pakistan time, UTC+5) into one UTC instant. */
 export function scheduledStartAt(visit: { scheduledDate: Date; timeWindowStart: string }): Date {
-  const [hours, minutes] = visit.timeWindowStart.split(':').map(Number);
-  const ymd = visit.scheduledDate.toISOString().slice(0, 10);
-  const start = new Date(`${ymd}T00:00:00.000Z`);
-  start.setUTCHours(hours - 5, minutes, 0, 0);
-  return start;
+  return scheduledVisitInstant(visit.scheduledDate, visit.timeWindowStart);
 }
 
 /** Re-exported so existing `from '../visits/visits.module.js'` imports keep working. */
@@ -559,7 +564,7 @@ export class VisitsService {
         booking: {
           include: {
             customer: { select: { id: true, phone: true } },
-            caregiver: { select: { userId: true, user: { select: { fullName: true } } } },
+            caregiver: { select: { id: true, userId: true, user: { select: { fullName: true } } } },
           },
         },
       },
@@ -570,9 +575,33 @@ export class VisitsService {
     if (!canTransition(visit.status, to)) {
       throw new BadRequestException(`Cannot move visit from ${visit.status} to ${to}`);
     }
+    if (to === VisitStatus.EN_ROUTE && !(visit.booking as { isImmediate?: boolean } | null)?.isImmediate) {
+      await this.assertNotTooEarly(visit, 'start travel');
+    }
     const from = visit.status;
     let bookingCompleted = false;
+    const cgId = (visit.booking.caregiver as { id?: string } | null)?.id;
     const updated = await this.prisma.$transaction(async (tx) => {
+      if (to === VisitStatus.EN_ROUTE && cgId) {
+        if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+          await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
+            .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cg:${cgId}`}))`;
+        }
+        if (typeof (tx.visit as { count?: unknown } | undefined)?.count === 'function') {
+          const activeInTx = await tx.visit.count({
+            where: {
+              id: { not: visitId },
+              booking: { caregiverId: cgId },
+              status: { in: BLOCKING_ACTIVE_VISIT_STATUSES },
+            },
+          });
+          if (activeInTx > 0) {
+            throw new BadRequestException(
+              'You already have an active visit or pending checkout; complete it before starting another visit',
+            );
+          }
+        }
+      }
       const result = await tx.visit.update({
         where: { id: visitId },
         data: { status: to, ...extra },
@@ -680,6 +709,19 @@ export class VisitsService {
 
   /** FR-C9 / TRD §6.3: "Visit day arrives" caregiver action. */
   async enRoute(user: AuthUser, id: string) {
+    const caregiverId = await this.caregiverProfileId(user);
+    const activeElsewhere = await this.prisma.visit.count({
+      where: {
+        id: { not: id },
+        booking: { caregiverId },
+        status: { in: BLOCKING_ACTIVE_VISIT_STATUSES },
+      },
+    });
+    if (activeElsewhere > 0) {
+      throw new BadRequestException(
+        'You already have an active visit or pending checkout; complete it before starting another visit',
+      );
+    }
     return this.runCaregiverTransition(user, id, VisitStatus.EN_ROUTE, {
       enRouteAt: new Date(),
     });
@@ -843,7 +885,11 @@ export class VisitsService {
       entityType: 'Visit',
       entityId: id,
     });
-    const devCode = process.env.NODE_ENV !== 'production' ? code : undefined;
+    const allowOtpEcho =
+      process.env['VISIT_OTP_DEV_ECHO'] === 'true' &&
+      process.env['NODE_ENV'] !== 'production' &&
+      process.env['RENDER'] !== 'true';
+    const devCode = allowOtpEcho ? code : undefined;
     return { ttlSeconds, sentTo: visit.booking.customer.phone, ...(devCode ? { devCode } : {}) };
   }
 
@@ -908,12 +954,16 @@ export class VisitsService {
    * app can never disagree about whether a caregiver is allowed to check in.
    * Visits without timing data (legacy rows) are left alone.
    */
-  private async assertNotTooEarly(visit: {
-    scheduledDate?: Date | string | null;
-    timeWindowStart?: string | null;
-  }): Promise<void> {
+  private async assertNotTooEarly(
+    visit: {
+      scheduledDate?: Date | string | null;
+      timeWindowStart?: string | null;
+    },
+    action: 'check in' | 'start travel' = 'check in',
+  ): Promise<void> {
     if (!visit.scheduledDate || !visit.timeWindowStart) return;
-    const grace = await this.config.getNumber('visit.earlyArrivalGraceMinutes');
+    const configured = await this.config.getNumber('visit.earlyArrivalGraceMinutes').catch(() => 30);
+    const grace = action === 'start travel' ? Math.min(configured > 0 ? configured : 30, 30) : configured;
     if (grace <= 0) return;
     const start = scheduledStartAt({
       scheduledDate: new Date(visit.scheduledDate),
@@ -921,9 +971,9 @@ export class VisitsService {
     });
     const earliest = new Date(start.getTime() - grace * 60 * 1000);
     if (new Date() < earliest) {
-      const minutes = Math.round((start.getTime() - Date.now()) / 60_000);
+      const minutes = Math.max(1, Math.round((start.getTime() - Date.now()) / 60_000));
       throw new BadRequestException(
-        `You can check in only ${grace} minutes before the visit starts (still ${minutes} minutes away)`,
+        `You can ${action} only ${grace} minutes before the visit starts (still ${minutes} minutes away)`,
       );
     }
   }

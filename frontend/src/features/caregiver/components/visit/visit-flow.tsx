@@ -106,7 +106,7 @@ function CheckIn({ visit, invalidate }: { visit: CaregiverVisitDetail; invalidat
   const [mode, setMode] = useState<"gps" | "otp">("gps");
   const [locating, setLocating] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
-  const [sent, setSent] = useState<{ sentTo: string; at: number; devCode?: string } | null>(null);
+  const [sent, setSent] = useState<{ sentTo: string; at: number } | null>(null);
   const [resendIn, setResendIn] = useState(0);
   const [code, setCode] = useState("");
   const [otpError, setOtpError] = useState<string | null>(null);
@@ -133,7 +133,7 @@ function CheckIn({ visit, invalidate }: { visit: CaregiverVisitDetail; invalidat
     invalidate: [],
     success: t("codeSentToast"),
     onSuccess: (r) => {
-      setSent({ sentTo: r.sentTo, at: Date.now(), devCode: (r as { devCode?: string }).devCode });
+      setSent({ sentTo: r.sentTo, at: Date.now() });
       setResendIn(60);
       setOtpError(null);
       setCode("");
@@ -227,11 +227,6 @@ function CheckIn({ visit, invalidate }: { visit: CaregiverVisitDetail; invalidat
             autoFocus
           />
           {otpError && <p className="text-sm font-medium text-danger-600">{otpError}</p>}
-          {sent.devCode && (
-            <p className="rounded-lg bg-accent-50 px-3 py-1.5 text-xs font-semibold text-accent-800">
-              {t("mockCode", { code: sent.devCode })}
-            </p>
-          )}
           <div className="flex items-center justify-between">
             {resendIn > 0 ? (
               <span className="tabular text-xs font-semibold text-ink-500">
@@ -292,7 +287,7 @@ function CheckOut({ visit, invalidate }: { visit: CaregiverVisitDetail; invalida
     invalidate: [],
     success: t("codeSentToast"),
     onSuccess: (r) => {
-      setSent({ sentTo: r.sentTo, at: Date.now(), devCode: (r as { devCode?: string }).devCode });
+      setSent({ sentTo: r.sentTo, at: Date.now() });
       setResendIn(60);
       setOtpError(null);
       setCode("");
@@ -381,11 +376,6 @@ function CheckOut({ visit, invalidate }: { visit: CaregiverVisitDetail; invalida
             autoFocus
           />
           {otpError && <p className="text-sm font-medium text-danger-600">{otpError}</p>}
-          {sent.devCode && (
-            <p className="rounded-lg bg-accent-50 px-3 py-1.5 text-xs font-semibold text-accent-800">
-              {t("mockCode", { code: sent.devCode })}
-            </p>
-          )}
           <div className="flex items-center justify-between">
             {resendIn > 0 ? (
               <span className="tabular text-xs font-semibold text-ink-500">
@@ -491,7 +481,13 @@ export function VisitFlow({ visit }: { visit: CaregiverVisitDetail }) {
 
   if (current < 0) return null;
   const startsAt = visitStart(visit.scheduledDate, visit.timeWindowStart);
-  const early = now && visit.status === "CONFIRMED" && startsAt - now > 3 * 3600_000;
+  const travelOpensAt = new Date(startsAt - 30 * 60_000).toISOString();
+  const tooEarlyForTravel = Boolean(
+    now &&
+      visit.status === "CONFIRMED" &&
+      !visit.booking?.isImmediate &&
+      startsAt - now > 30 * 60_000,
+  );
 
   return (
     <div className="space-y-6">
@@ -503,7 +499,11 @@ export function VisitFlow({ visit }: { visit: CaregiverVisitDetail }) {
             <h3 className="text-lg font-extrabold text-ink-900">{t("readyTitle")}</h3>
             <p className="text-sm text-ink-500">{t("readyDesc")}</p>
           </div>
-          {early && <p className="rounded-lg bg-accent-50 px-3 py-2 text-sm text-accent-700">{t("earlyWarning")}</p>}
+          {tooEarlyForTravel && (
+            <p className="rounded-lg bg-accent-50 px-3 py-2 text-sm font-medium text-accent-800">
+              {t("earlyWarning", { time: f.dateTime(travelOpensAt) })}
+            </p>
+          )}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <a
               href={mapsUrl(visit.booking.address)}
@@ -513,7 +513,12 @@ export function VisitFlow({ visit }: { visit: CaregiverVisitDetail }) {
             >
               <MapPinned className="size-4" /> {t("directions")}
             </a>
-            <Button size="lg" loading={enRoute.isPending} onClick={() => enRoute.mutate(undefined)}>
+            <Button
+              size="lg"
+              disabled={tooEarlyForTravel}
+              loading={enRoute.isPending}
+              onClick={() => enRoute.mutate(undefined)}
+            >
               <Car className="size-4" /> {t("startTravel")}
             </Button>
           </div>

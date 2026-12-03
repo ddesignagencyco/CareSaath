@@ -22,9 +22,10 @@ import { useFmt } from "@shared/i18n/use-fmt";
 import { useLabels } from "@shared/i18n/use-labels";
 import { RespondCountdown } from "@shared/ui/respond-countdown";
 import { VisitRow } from "@/features/caregiver/components/visit-row";
-import { AvailableNowCard } from "@/features/caregiver/components/available-now-card";
+import { ActiveNowSlideCard, AvailableNowCard } from "@/features/caregiver/components/available-now-card";
+import { CaregiverLiveRadarPanel } from "@/features/caregiver/components/live-radar-panel";
 import { useNow } from "@shared/hooks/use-now";
-import { bookingsApi, moneyApi, visitsApi } from "@/features/caregiver/lib/api/caregiver";
+import { bookingsApi, moneyApi, profileApi, visitsApi } from "@/features/caregiver/lib/api/caregiver";
 import { keys } from "@/features/caregiver/lib/api/keys";
 import { useMe } from "@/features/caregiver/lib/auth";
 import { ACTIVE_STATUSES, dayKey, localDayKey, mapsUrl, visitStart } from "@shared/lib/visit";
@@ -44,6 +45,7 @@ export default function TodayPage() {
   const visits = useQuery({ queryKey: [...keys.visits, "all"], queryFn: () => visitsApi.list({ limit: 100 }), refetchInterval: 30_000 });
   const requests = useQuery({ queryKey: [...keys.bookings, "list", "REQUESTED"], queryFn: () => bookingsApi.list({ status: "REQUESTED", limit: 20 }), refetchInterval: 30_000 });
   const earnings = useQuery({ queryKey: keys.earnings, queryFn: moneyApi.earnings });
+  const profile = useQuery({ queryKey: keys.profile, queryFn: profileApi.get });
 
   const today = now ? localDayKey(now) : null;
   const all = visits.data?.items ?? [];
@@ -164,8 +166,14 @@ export default function TodayPage() {
         </Link>
       )}
 
-      {/* Quick toggle for immediate / emergency availability */}
-      <AvailableNowCard />
+      {/* Active Now (live app location slide) + Emergency Visits opt-in toggle side by side */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <ActiveNowSlideCard />
+        <AvailableNowCard />
+      </div>
+
+      {/* Live Broadcast Radar + Map (Urgent, Scheduled & Regular requests while online) */}
+      <CaregiverLiveRadarPanel enabled={Boolean(profile.data?.locationActive)} />
 
       {/* Main Caregiver Control Grid: Up Next + Today's Overview */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.45fr_1fr]">
@@ -221,10 +229,10 @@ export default function TodayPage() {
             <div className="flex h-full flex-col items-center justify-center p-5">
               <EmptyState icon={CalendarCheck2} title={t("noUpcoming")} description={t("noUpcomingHint")} />
               <Link
-                href="/caregiver/availability"
+                href="/caregiver/visits"
                 className="-mt-4 inline-flex h-10 items-center gap-1.5 rounded-full bg-brand-700 px-5 text-xs font-bold text-white transition-colors hover:bg-brand-800"
               >
-                Update availability <ArrowRight className="rtl:-scale-x-100 size-3.5" />
+                {t("allVisits")} <ArrowRight className="rtl:-scale-x-100 size-3.5" />
               </Link>
             </div>
           )}
