@@ -10,6 +10,8 @@ import type { JwtService } from '@nestjs/jwt';
  * Full lifecycle: customer books -> caregiver accepts -> en-route -> check-in
  * -> check-out -> note -> review, plus cancellation and authorization checks.
  */
+const futureDay = (daysAhead: number) => new Date(Date.now() + daysAhead * 86_400_000).toISOString().slice(0, 10);
+
 describe('Booking & visit lifecycle (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
@@ -120,8 +122,8 @@ describe('Booking & visit lifecycle (e2e)', () => {
         patientId,
         caregiverId: caregiverProfileId,
         addressId,
-        startDate: '2026-03-02',
-        endDate: '2026-03-02',
+        startDate: futureDay(7),
+        endDate: futureDay(7),
         timeWindowStart: '09:00',
         timeWindowEnd: '11:00',
       });
@@ -140,8 +142,8 @@ describe('Booking & visit lifecycle (e2e)', () => {
         patientId,
         caregiverId: caregiverProfileId,
         addressId,
-        startDate: '2026-03-03',
-        endDate: '2026-03-03',
+        startDate: futureDay(8),
+        endDate: futureDay(8),
         timeWindowStart: '11:00',
         timeWindowEnd: '09:00',
       });
@@ -192,6 +194,15 @@ describe('Booking & visit lifecycle (e2e)', () => {
 
   it('walks the visit through the full state machine', async () => {
     const server = app.getHttpServer();
+    // Move the scheduled slot into the active travel window (PKT +5m) so en-route is permitted.
+    const pktSoon = new Date(Date.now() + 5 * 60_000 + 5 * 3_600_000);
+    await prisma.visit.update({
+      where: { id: visitId },
+      data: {
+        scheduledDate: new Date(`${pktSoon.toISOString().slice(0, 10)}T00:00:00.000Z`),
+        timeWindowStart: pktSoon.toISOString().slice(11, 16),
+      },
+    });
     const enRoute = await request(server)
       .post(`/api/v1/caregiver/visits/${visitId}/en-route`)
       .set(bearer(caregiverToken));
@@ -218,7 +229,7 @@ describe('Booking & visit lifecycle (e2e)', () => {
     const second = await prisma.visit.create({
       data: {
         bookingId,
-        scheduledDate: new Date('2026-03-09T00:00:00.000Z'),
+        scheduledDate: new Date(`${futureDay(9)}T00:00:00.000Z`),
         timeWindowStart: '09:00',
         timeWindowEnd: '11:00',
         status: 'CONFIRMED',
@@ -347,8 +358,8 @@ describe('Booking & visit lifecycle (e2e)', () => {
         patientId,
         caregiverId: caregiverProfileId,
         addressId,
-        startDate: '2026-04-01',
-        endDate: '2026-04-01',
+        startDate: futureDay(30),
+        endDate: futureDay(30),
         timeWindowStart: '10:00',
         timeWindowEnd: '12:00',
       });

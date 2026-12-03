@@ -36,8 +36,9 @@ export class AllExceptionsFilter implements ExceptionFilter {
         if (obj['details'] !== undefined) details = obj['details'];
       }
     } else {
+      const safePath = (request.url || '').split('?')[0];
       this.logger.error(
-        `Unhandled exception on ${request.method} ${request.url}`,
+        `Unhandled exception on ${request.method} ${safePath}`,
         exception instanceof Error ? exception.stack : String(exception),
       );
     }
@@ -48,7 +49,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       message,
       ...(code ? { code } : {}),
       ...(details !== undefined ? { details } : {}),
-      path: request.url,
+      path: (request.url || '').split('?')[0],
       timestamp: new Date().toISOString(),
     });
   }

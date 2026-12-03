@@ -159,6 +159,8 @@ export function useDescribe(): (n: AppNotification) => NotificationView {
             href: "/customer",
             tone: "accent",
           };
+        case "call.missed":
+          return { title: t("callMissed.title"), body: t("callMissed.body"), href: visit ?? "/customer/messages", tone: "accent" };
         default:
           return {
             title: n.title?.trim() || n.event.replace(/[._]/g, " "),

@@ -9,6 +9,7 @@ import { ACTIVE_STATUSES } from "@shared/lib/visit";
 import { useAction } from "@shared/api/use-action";
 import { Card } from "@shared/ui/card";
 import { Switch } from "@shared/ui/switch";
+import { useToast } from "@shared/ui/toast";
 import { profileApi, visitsApi } from "@/features/caregiver/lib/api/caregiver";
 import { keys } from "@/features/caregiver/lib/api/keys";
 import { useLocationSharing } from "@/features/caregiver/lib/use-live-location";
@@ -60,7 +61,10 @@ function SlideToToggle({
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
-    const dx = e.clientX - drag.startX;
+    const rawDx = e.clientX - drag.startX;
+    // In RTL, sliding left activates (negative delta) and sliding right deactivates.
+    const isRtl = typeof document !== "undefined" && document.dir === "rtl";
+    const dx = isRtl ? -rawDx : rawDx;
     if (Math.abs(dx) > 4) drag.moved = true;
     const next = Math.min(1, Math.max(0, drag.baseProgress + dx / drag.maxTravel));
     setDragProgress(next);
@@ -107,7 +111,7 @@ function SlideToToggle({
         setDragProgress(null);
       }}
       className={clsx(
-        "relative flex h-12 w-full shrink-0 cursor-pointer touch-none select-none items-center overflow-hidden rounded-full border p-1 transition-colors focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:outline-none sm:w-56",
+        "relative flex h-12 w-full shrink-0 cursor-pointer touch-none select-none items-center overflow-hidden rounded-full border p-1 transition-colors focus-visible:ring-2 focus-visible:ring-brand-500/40 focus-visible:outline-none",
         active
           ? "border-emerald-400/50 bg-gradient-to-r from-emerald-600 via-brand-600 to-brand-700 text-white shadow-inner"
           : "border-white/25 bg-gradient-to-b from-ink-500/90 to-ink-700/95 text-white shadow-inner",
@@ -123,15 +127,15 @@ function SlideToToggle({
         {active ? deactivateLabel : activateLabel}
       </span>
 
-      {/* Position the thumb via `left` inside the padded track so 100% resolves against track width, not thumb width. */}
+      {/* Position the thumb via logical inset-inline-start so 100% flips cleanly in RTL. */}
       <div className="pointer-events-none absolute inset-y-1 right-1 left-1">
         <div
           style={{
-            left: `calc(${progress * 100}% - ${progress * 44}px)`,
+            insetInlineStart: `calc(${progress * 100}% - ${progress * 44}px)`,
           }}
           className={clsx(
-            "absolute top-0 flex h-10 w-11 items-center justify-center rounded-full border border-white/60 bg-white/25 text-white shadow-md backdrop-blur-sm",
-            dragProgress === null && "transition-[left] duration-200 ease-out",
+            "absolute top-0 flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0B5D4B] shadow-md",
+            dragProgress === null && "transition-[inset-inline-start] duration-200 ease-out",
           )}
         >
           {active ? (
@@ -163,39 +167,46 @@ const CITY_CENTERS: Record<string, { lat: number; lng: number }> = {
 export function ActiveNowSlideCard() {
   const t = useTranslations("caregiverA.activeNow");
   const qc = useQueryClient();
+  const toast = useToast();
   const [sharing, setSharing] = useLocationSharing();
   const profile = useQuery({ queryKey: keys.profile, queryFn: profileApi.get });
   const visits = useQuery({ queryKey: [...keys.visits, "all"], queryFn: () => visitsApi.list({ limit: 100 }) });
   const [busy, setBusy] = useState(false);
-  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsBlocked, setGpsBlocked] = useState(false);
 
   const hasLiveVisit = Boolean(visits.data?.items?.some((v) => ACTIVE_STATUSES.includes(v.status)));
   const isActive = Boolean(sharing && (profile.data?.locationActive ?? false));
-  const primaryCity = (profile.data?.serviceArea as { cities?: string[] } | undefined)?.cities?.[0] || "Lahore";
+  const primaryCity = (profile.data?.serviceArea as { cities?: string[] } | undefined)?.cities?.[0] ?? "";
+  const fallbackCoords = primaryCity ? CITY_CENTERS[primaryCity] : undefined;
 
   const goOnlineWithFallbackCity = () => {
-    const coords = CITY_CENTERS[primaryCity] ?? CITY_CENTERS.Lahore!;
+    if (!fallbackCoords) {
+      toast.error(t("gpsBlocked"));
+      return;
+    }
     setBusy(true);
-    setGpsError(null);
+    setGpsBlocked(false);
     setSharing(true);
     profileApi
-      .updateLocation(coords.lat, coords.lng)
+      .updateLocation(fallbackCoords.lat, fallbackCoords.lng)
       .then(() => {
         void qc.invalidateQueries({ queryKey: keys.profile });
         void qc.invalidateQueries({ queryKey: keys.radar });
+        toast.success(t("statusActive"));
       })
       .catch((err: unknown) => {
-        setGpsError(err instanceof Error ? err.message : t("gpsBlocked"));
+        setGpsBlocked(true);
+        toast.error(err instanceof Error ? err.message : t("gpsBlocked"));
       })
       .finally(() => setBusy(false));
   };
 
   const handleToggle = (next: boolean) => {
     if (busy) return;
-    setGpsError(null);
+    setGpsBlocked(false);
     if (!next) {
       if (hasLiveVisit) {
-        setGpsError(t("activeVisitLock"));
+        toast.error(t("activeVisitLock"));
         return;
       }
       setBusy(true);
@@ -205,10 +216,11 @@ export function ActiveNowSlideCard() {
           setSharing(false);
           void qc.invalidateQueries({ queryKey: keys.profile });
           void qc.invalidateQueries({ queryKey: keys.radar });
+          toast.info(t("statusOffline"));
         })
         .catch((err: unknown) => {
           setSharing(true);
-          setGpsError(err instanceof Error ? err.message : t("activeVisitLock"));
+          toast.error(err instanceof Error ? err.message : t("activeVisitLock"));
         })
         .finally(() => setBusy(false));
       return;
@@ -216,7 +228,8 @@ export function ActiveNowSlideCard() {
 
     setSharing(true);
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      setGpsError(t("gpsBlocked"));
+      setGpsBlocked(true);
+      toast.error(t("gpsBlocked"));
       return;
     }
     setBusy(true);
@@ -227,61 +240,60 @@ export function ActiveNowSlideCard() {
           .then(() => {
             void qc.invalidateQueries({ queryKey: keys.profile });
             void qc.invalidateQueries({ queryKey: keys.radar });
+            toast.success(t("statusActive"));
+          })
+          .catch((err: unknown) => {
+            toast.error(err instanceof Error ? err.message : t("gpsBlocked"));
           })
           .finally(() => setBusy(false));
       },
       () => {
         setBusy(false);
-        setGpsError(t("gpsBlocked"));
+        setGpsBlocked(true);
+        toast.error(t("gpsBlocked"));
       },
       { enableHighAccuracy: false, maximumAge: 30_000, timeout: 10_000 },
     );
   };
 
   return (
-    <Card className="flex h-full flex-col justify-between gap-4 p-5">
-      <div className="flex items-start gap-3.5">
+    <Card className="flex flex-col justify-between gap-3.5 rounded-2xl border border-ink-100 bg-white p-4 shadow-card sm:p-5">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <span
+            className={clsx(
+              "flex size-10 shrink-0 items-center justify-center rounded-xl transition-colors",
+              isActive ? "bg-brand-700 text-white" : "bg-ink-100 text-ink-400",
+            )}
+          >
+            <Radio className={clsx("size-4.5", isActive && "animate-pulse")} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-bold text-ink-900">{t("title")}</p>
+            <p className="mt-0.5 truncate text-xs text-ink-500">{isActive ? t("live") : t("hint")}</p>
+          </div>
+        </div>
         <span
           className={clsx(
-            "flex size-11 shrink-0 items-center justify-center rounded-xl transition-colors",
-            isActive ? "bg-emerald-600 text-white" : "bg-ink-100 text-ink-400",
+            "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold",
+            isActive ? "bg-emerald-50 text-emerald-700" : "bg-ink-100 text-ink-600",
           )}
         >
-          <Radio className={clsx("size-5", isActive && "animate-pulse")} />
+          <span className={clsx("size-2 rounded-full", isActive ? "bg-emerald-500" : "bg-ink-400")} />
+          {isActive ? t("statusActive") : t("statusOffline")}
         </span>
-        <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-2 font-bold text-ink-900">
-            <span>{t("title")}</span>
-            <span
-              className={clsx(
-                "inline-flex items-center gap-1.5 text-xs font-semibold",
-                isActive ? "text-success-700" : "text-ink-500",
-              )}
-            >
-              <span className={clsx("size-1.5 rounded-full", isActive ? "bg-success-500" : "bg-ink-400")} />
-              {isActive ? t("statusActive") : t("statusOffline")}
-            </span>
-          </p>
-          <p className="mt-0.5 min-h-[2.5rem] text-sm text-ink-500">
-            {isActive ? (hasLiveVisit ? t("activeVisitStayOnline") : t("live")) : t("hint")}
-          </p>
-          {gpsError && (
-            <div className="mt-1 space-y-1.5">
-              <p className="text-xs font-semibold text-danger-600">{gpsError}</p>
-              {!isActive && (
-                <button
-                  type="button"
-                  onClick={goOnlineWithFallbackCity}
-                  disabled={busy}
-                  className="inline-flex items-center rounded-full border border-brand-300 bg-brand-50 px-3 py-1 text-xs font-bold text-brand-800 hover:bg-brand-100"
-                >
-                  {t("useCityCenter", { city: primaryCity })}
-                </button>
-              )}
-            </div>
-          )}
-        </div>
       </div>
+
+      {gpsBlocked && !isActive && (
+        <button
+          type="button"
+          onClick={goOnlineWithFallbackCity}
+          disabled={busy}
+          className="inline-flex h-9 w-full items-center justify-center rounded-xl border border-brand-300 bg-brand-50 px-3 text-xs font-bold text-brand-800 hover:bg-brand-100"
+        >
+          {t("useCityCenter", { city: primaryCity })}
+        </button>
+      )}
 
       <SlideToToggle
         active={isActive}
@@ -296,7 +308,7 @@ export function ActiveNowSlideCard() {
 }
 
 /**
- * Card 2: "Available for emergency visits" — simple Switch toggle controlling ONLY
+ * Card 2: "Emergency visits" — simple Switch toggle controlling ONLY
  * urgent/emergency visit opt-in (`acceptingImmediate`), independent of scheduled bookings.
  */
 export function AvailableNowCard() {
@@ -309,26 +321,20 @@ export function AvailableNowCard() {
     success: null,
   });
 
-  const subtitle = on ? t("live") : t("hint");
+  const subtitle = on ? t("shortLive") : t("shortHint");
 
   return (
-    <Card className="flex h-full items-center justify-between gap-4 p-5">
-      <div className="flex min-w-0 flex-1 items-start gap-3.5">
-        <span className={clsx("flex size-11 shrink-0 items-center justify-center rounded-xl transition-colors", on ? "bg-brand-600 text-white" : "bg-ink-100 text-ink-400")}>
-          <Zap className="size-5" />
+    <Card className="flex items-center justify-between gap-3.5 rounded-2xl border border-ink-100 bg-white p-4 shadow-card sm:px-5 sm:py-4">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <span className={clsx("flex size-10 shrink-0 items-center justify-center rounded-xl transition-colors", on ? "bg-brand-100 text-brand-700" : "bg-ink-100 text-ink-400")}>
+          <Zap className="size-4.5" />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="flex flex-wrap items-center gap-2 font-bold text-ink-900">
-            <span>{t("title")}</span>
-            <span className={clsx("inline-flex items-center gap-1.5 text-xs font-semibold", on ? "text-success-700" : "text-ink-500")}>
-              <span className={clsx("size-1.5 rounded-full", on ? "bg-success-500" : "bg-ink-400")} />
-              {on ? t("statusLive") : t("statusPaused")}
-            </span>
-          </p>
-          <p className="mt-0.5 min-h-[2.5rem] text-sm text-ink-500">{subtitle}</p>
+          <p className="truncate font-bold text-ink-900">{t("shortTitle")}</p>
+          <p className="mt-0.5 truncate text-xs text-ink-500">{subtitle}</p>
         </div>
       </div>
-      <Switch checked={on} onCheckedChange={(v) => toggle.mutate(v)} aria-label={t("title")} disabled={toggle.isPending || !profile.data} />
+      <Switch checked={on} onCheckedChange={(v) => toggle.mutate(v)} aria-label={t("shortTitle")} disabled={toggle.isPending || !profile.data} />
     </Card>
   );
 }

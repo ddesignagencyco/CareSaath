@@ -2,6 +2,7 @@ import {
   BadGatewayException,
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Get,
   Headers,
@@ -101,7 +102,7 @@ export function verifyWebhookSignature(
   const secret =
     env[`PAYMENT_WEBHOOK_SECRET_${provider.toUpperCase()}`] ?? env['PAYMENT_WEBHOOK_SECRET'];
   if (!secret) {
-    if (env['NODE_ENV'] === 'production') {
+    if (env['NODE_ENV'] === 'production' || env['RENDER'] === 'true') {
       throw new ServiceUnavailableException('Payment webhook secret is not configured');
     }
     return;
@@ -278,9 +279,21 @@ export class PaymentsService {
     return visit;
   }
 
-  /** Abandon gateway payments left PENDING past the TTL so they stop blocking the visit. */
+  /** Abandon gateway payments left PENDING past the TTL and expire their Stripe sessions. */
   private async expireStaleGatewayPayments(visitId: string) {
     const cutoff = new Date(Date.now() - GATEWAY_PENDING_TTL_MINUTES * 60 * 1000);
+    const stale =
+      typeof this.prisma.payment.findMany === 'function'
+        ? await this.prisma.payment.findMany({
+            where: {
+              visitId,
+              status: PaymentStatus.PENDING,
+              method: { in: GATEWAY_METHODS },
+              createdAt: { lt: cutoff },
+            },
+            select: { id: true, method: true, gatewayRef: true },
+          })
+        : [];
     await this.prisma.payment.updateMany({
       where: {
         visitId,
@@ -289,6 +302,36 @@ export class PaymentsService {
         createdAt: { lt: cutoff },
       },
       data: { status: PaymentStatus.FAILED },
+    });
+    if (this.stripe?.enabled) {
+      for (const row of stale ?? []) {
+        if (this.usesStripe(row.method) && row.gatewayRef?.startsWith('cs_')) {
+          await this.stripe.expireSession(row.gatewayRef);
+        }
+      }
+    }
+  }
+
+  /** Shared helper to transition PENDING -> FAILED safely under per-payment advisory lock. */
+  private async markFailedAtomic(paymentId: string, requireNoCaregiverConfirm = false): Promise<Awaited<ReturnType<PrismaService['payment']['update']>> | null> {
+    return this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
+          .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment:${paymentId}`}))`;
+      }
+      if (typeof (tx.payment as { findUnique?: unknown } | undefined)?.findUnique === 'function') {
+        const fresh = await tx.payment.findUnique({
+          where: { id: paymentId },
+          select: { status: true, caregiverConfirmedAt: true },
+        });
+        if (fresh && (fresh.status !== PaymentStatus.PENDING || (requireNoCaregiverConfirm && fresh.caregiverConfirmedAt))) {
+          return null;
+        }
+      }
+      return tx.payment.update({
+        where: { id: paymentId },
+        data: { status: PaymentStatus.FAILED },
+      });
     });
   }
 
@@ -300,11 +343,17 @@ export class PaymentsService {
   async initiate(user: AuthUser, dto: InitiatePaymentDto) {
     const visit = await this.loadPayableVisit(user, dto.visitId);
     await this.expireStaleGatewayPayments(visit.id);
-    const amount = visit.booking.rateSnapshot - visit.booking.discountAmount;
-    if (amount <= 0) {
+    const amount = Math.max(0, visit.booking.rateSnapshot - visit.booking.discountAmount);
+    const fullPromoCovered = amount === 0 && visit.booking.discountAmount > 0;
+    if (amount <= 0 && !fullPromoCovered) {
       throw new BadRequestException('Payment amount must be positive');
     }
-    if (this.usesStripe(dto.method) && amount < STRIPE_MIN_CHARGE_PKR * 100) {
+    if (!fullPromoCovered && isGatewayMethod(dto.method) && !this.usesStripe(dto.method) && dto.method !== PaymentMethod.CARD) {
+      if (process.env['NODE_ENV'] === 'production' && process.env['PAYMENT_ALLOW_STUB_GATEWAYS'] !== 'true') {
+        throw new BadRequestException('This digital wallet is not yet enabled; please pay by Card or Cash');
+      }
+    }
+    if (!fullPromoCovered && this.usesStripe(dto.method) && amount < STRIPE_MIN_CHARGE_PKR * 100) {
       throw new BadRequestException(
         `Card payments require a minimum of PKR ${STRIPE_MIN_CHARGE_PKR} (this visit is PKR ${amount / 100})`,
       );
@@ -315,6 +364,33 @@ export class PaymentsService {
     const percentage = Number(visit.booking.caregiver.commissionRate.percentage);
     const { caregiverAmount } = splitCommission(visit.booking.rateSnapshot, percentage);
     const commissionAmount = amount - caregiverAmount;
+
+    if (fullPromoCovered) {
+      const settledZero = await this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`visit-payment:${visit.id}`}))`;
+        const existing = await tx.payment.findFirst({
+          where: { visitId: visit.id, status: { in: [PaymentStatus.PENDING, PaymentStatus.PAID] } },
+        });
+        if (existing) {
+          return existing;
+        }
+        return tx.payment.create({
+          data: {
+            visitId: visit.id,
+            method: PaymentMethod.CASH,
+            status: PaymentStatus.PAID,
+            paidAt: new Date(),
+            amount: 0,
+            commissionAmount,
+            caregiverAmount,
+            gatewayRef: null,
+            confirmationNote: 'Settled automatically (100% promo coverage)',
+          },
+        });
+      });
+      await this.emitPayment(settledZero.id, 'paid', PaymentStatus.PAID);
+      return settledZero;
+    }
 
     // Guard against a double-submit opening two payments (and two Stripe sessions)
     // for the same visit: a per-visit advisory lock serializes the check-and-create,
@@ -412,10 +488,10 @@ export class PaymentsService {
         'The caregiver has already confirmed receiving this cash; raise a dispute if that is wrong',
       );
     }
-    const updated = await this.prisma.payment.update({
-      where: { id },
-      data: { status: PaymentStatus.FAILED },
-    });
+    const updated = await this.markFailedAtomic(id, true);
+    if (!updated) {
+      throw new ConflictException('Payment state changed while cancelling; please refresh');
+    }
     if (this.usesStripe(payment.method) && payment.gatewayRef?.startsWith('cs_')) {
       await this.stripe!.expireSession(payment.gatewayRef);
     }
@@ -558,12 +634,24 @@ export class PaymentsService {
     if (payment[field]) {
       return payment;
     }
-    const updated = await this.prisma.payment.update({
-      where: { id: payment.id },
-      data: {
-        [field]: new Date(),
-        ...(side === 'caregiver' && note ? { confirmationNote: note } : {}),
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
+          .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment:${payment.id}`}))`;
+      }
+      if (typeof (tx.payment as { findUnique?: unknown } | undefined)?.findUnique === 'function') {
+        const fresh = await tx.payment.findUnique({ where: { id: payment.id } });
+        if (fresh && fresh.status !== PaymentStatus.PENDING) {
+          throw new BadRequestException(`This payment is ${fresh.status} and can no longer be confirmed`);
+        }
+      }
+      return tx.payment.update({
+        where: { id: payment.id },
+        data: {
+          [field]: new Date(),
+          ...(side === 'caregiver' && note ? { confirmationNote: note } : {}),
+        },
+      });
     });
     await this.audit.log({
       actorId,
@@ -639,10 +727,10 @@ export class PaymentsService {
       if (payment.status !== PaymentStatus.PENDING) {
         return payment;
       }
-      const updated = await this.prisma.payment.update({
-        where: { id: payment.id },
-        data: { status: PaymentStatus.FAILED },
-      });
+      const updated = await this.markFailedAtomic(payment.id);
+      if (!updated) {
+        return this.prisma.payment.findUniqueOrThrow({ where: { id: payment.id } });
+      }
       await this.audit.log({
         actorId: null,
         action: 'payment.failed',
@@ -669,18 +757,29 @@ export class PaymentsService {
       case 'checkout.session.async_payment_failed': {
         const payment = await this.findStripePayment(event.data.object);
         if (payment?.status === PaymentStatus.PENDING) {
-          await this.prisma.payment.update({
-            where: { id: payment.id },
-            data: { status: PaymentStatus.FAILED },
+          const failed = await this.markFailedAtomic(payment.id);
+          if (failed) {
+            await this.audit.log({
+              actorId: null,
+              action: 'payment.failed',
+              entityType: 'Payment',
+              entityId: payment.id,
+              metadata: { gatewayRef: event.data.object.id, source: 'stripe', event: event.type },
+            });
+            await this.emitPayment(payment.id, 'failed', PaymentStatus.FAILED);
+          }
+        }
+        return { received: true, settled: false };
+      }
+      case 'charge.refunded': {
+        const charge = event.data.object as { metadata?: Record<string, string>; amount_refunded?: number; amount?: number } | undefined;
+        const paymentId = charge?.metadata?.['paymentId'];
+        if (paymentId && (charge?.amount_refunded ?? 0) > 0 && (charge?.amount_refunded ?? 0) >= (charge?.amount ?? 0)) {
+          await this.prisma.payment.updateMany({
+            where: { id: paymentId, status: PaymentStatus.PAID },
+            data: { status: PaymentStatus.REFUNDED },
           });
-          await this.audit.log({
-            actorId: null,
-            action: 'payment.failed',
-            entityType: 'Payment',
-            entityId: payment.id,
-            metadata: { gatewayRef: event.data.object.id, source: 'stripe', event: event.type },
-          });
-          await this.emitPayment(payment.id, 'failed', PaymentStatus.FAILED);
+          await this.emitPayment(paymentId, 'refunded', PaymentStatus.REFUNDED);
         }
         return { received: true, settled: false };
       }
@@ -712,7 +811,20 @@ export class PaymentsService {
     const payment = await this.findStripePayment(session);
     if (!payment) return false;
     if (payment.status === PaymentStatus.PAID) return true;
-    if (payment.status !== PaymentStatus.PENDING) return false;
+    if (payment.status !== PaymentStatus.PENDING) {
+      // Stale/abandoned session paid after another payment succeeded: auto-refund if duplicate PAID exists.
+      if (this.stripe && typeof (this.stripe as { refundSession?: unknown }).refundSession === 'function') {
+        const visitPaid = await this.prisma.payment.findFirst({
+          where: { visitId: payment.visitId, status: PaymentStatus.PAID },
+          select: { id: true },
+        });
+        if (visitPaid) {
+          this.logger.warn(`Detected duplicate Stripe charge on session ${session.id}; initiating auto-refund`);
+          await this.stripe.refundSession(session.id, 'duplicate');
+        }
+      }
+      return false;
+    }
     if (session.currency !== 'pkr' || session.amount_total !== payment.amount) {
       this.logger.error(
         `Stripe session ${session.id} does not match payment ${payment.id} (${session.amount_total} ${session.currency} vs ${payment.amount} pkr); not settling`,
@@ -785,6 +897,7 @@ export class PaymentsService {
     const pending = await this.prisma.payment.findMany({
       where: { status: PaymentStatus.PENDING, method: PaymentMethod.CARD, gatewayRef: { startsWith: 'cs_' } },
       select: { id: true, gatewayRef: true },
+      orderBy: { createdAt: 'desc' },
       take: 100,
     });
     let settled = 0;

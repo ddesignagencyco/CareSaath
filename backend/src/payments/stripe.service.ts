@@ -41,10 +41,12 @@ export class StripeService {
   }
 
   async createCheckoutSession(input: CheckoutSessionInput): Promise<{ id: string; url: string }> {
+    const expiresAt = Math.floor(Date.now() / 1000) + Math.max(30, Number(process.env['PAYMENT_PENDING_TTL_MINUTES'] ?? 30)) * 60;
     const session = await this.stripe().checkout.sessions.create(
       {
         mode: 'payment',
         client_reference_id: input.paymentId,
+        expires_at: expiresAt,
         line_items: [
           {
             quantity: 1,
@@ -81,6 +83,26 @@ export class StripeService {
       await this.stripe().checkout.sessions.expire(sessionId);
     } catch (err) {
       this.logger.warn(`Could not expire Stripe session ${sessionId}: ${(err as Error).message}`);
+    }
+  }
+
+  /** Issue a full refund for a Stripe Checkout session (when double-paid or cancelled pre-visit). */
+  async refundSession(sessionId: string, reason = 'duplicate'): Promise<boolean> {
+    try {
+      const session = await this.retrieveSession(sessionId);
+      const intentId =
+        typeof session.payment_intent === 'string'
+          ? session.payment_intent
+          : session.payment_intent?.id;
+      if (!intentId) return false;
+      await this.stripe().refunds.create({
+        payment_intent: intentId,
+        reason: reason === 'requested_by_customer' ? 'requested_by_customer' : 'duplicate',
+      });
+      return true;
+    } catch (err) {
+      this.logger.warn(`Could not refund Stripe session ${sessionId}: ${(err as Error).message}`);
+      return false;
     }
   }
 

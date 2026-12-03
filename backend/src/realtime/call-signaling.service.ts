@@ -91,30 +91,41 @@ export class CallSignalingService {
     return call;
   }
 
+  private readonly connectedAtMap = new Map<string, number>();
+
   async markConnected(callId: string): Promise<void> {
-    await this.prisma.callLog.update({ where: { id: callId }, data: { status: 'CONNECTED' } });
+    this.connectedAtMap.set(callId, Date.now());
+    await this.prisma.callLog.updateMany({
+      where: { id: callId, status: 'INITIATED' },
+      data: { status: 'CONNECTED' },
+    });
   }
 
   async markEnded(callId: string): Promise<void> {
     const call = await this.prisma.callLog.findUnique({ where: { id: callId } });
     if (!call) return;
-    const durationSec = Math.max(0, Math.round((Date.now() - call.startedAt.getTime()) / 1000));
-    await this.prisma.callLog.update({
-      where: { id: callId },
+    const connectedAt = this.connectedAtMap.get(callId);
+    this.connectedAtMap.delete(callId);
+    const startMs = connectedAt ?? call.startedAt.getTime();
+    const durationSec = Math.max(0, Math.round((Date.now() - startMs) / 1000));
+    await this.prisma.callLog.updateMany({
+      where: { id: callId, status: { in: ['INITIATED', 'CONNECTED'] } },
       data: { status: 'ENDED', endedAt: new Date(), durationSec },
     });
   }
 
   async markMissed(callId: string): Promise<void> {
-    await this.prisma.callLog.update({
-      where: { id: callId },
+    this.connectedAtMap.delete(callId);
+    await this.prisma.callLog.updateMany({
+      where: { id: callId, status: 'INITIATED' },
       data: { status: 'MISSED', endedAt: new Date() },
     });
   }
 
   async markRejected(callId: string): Promise<void> {
-    await this.prisma.callLog.update({
-      where: { id: callId },
+    this.connectedAtMap.delete(callId);
+    await this.prisma.callLog.updateMany({
+      where: { id: callId, status: 'INITIATED' },
       data: { status: 'REJECTED', endedAt: new Date() },
     });
   }

@@ -44,12 +44,13 @@ export class ReportExportDto {
   format?: 'csv';
 }
 
+import { todayInPakistan } from '../common/pakistan-time.js';
+
 function rangeStart(range: AnalyticsRangeDto['range']): Date | null {
   if (!range || range === 'all') return null;
   const days = range === '7d' ? 7 : range === '30d' ? 30 : 90;
-  const start = new Date();
-  start.setDate(start.getDate() - days);
-  return start;
+  const pktToday = todayInPakistan(new Date());
+  return new Date(pktToday.getTime() - days * 86_400_000);
 }
 
 function cellToString(cell: unknown): string {
@@ -71,8 +72,12 @@ export function toCsv(rows: Array<Array<unknown>>): string {
     .map((row) =>
       row
         .map((cell) => {
-          const value = cellToString(cell);
-          return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+          let value = cellToString(cell);
+          // Prevent Excel/Sheets CSV formula injection (=, +, -, @, tab, CR).
+          if (/^[=+\-@\t\r]/.test(value)) {
+            value = `'${value}`;
+          }
+          return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
         })
         .join(','),
     )

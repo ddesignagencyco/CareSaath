@@ -288,7 +288,10 @@ export function useChatBackend(scope: ChatScope, transport: ChatTransport) {
     (convId: string) => {
       transport
         .markRead(convId)
-        .then(() => void qc.invalidateQueries({ queryKey: ["chat", scope, "msgs", convId] }))
+        .then(() => {
+          void qc.invalidateQueries({ queryKey: ["chat", scope, "msgs", convId] });
+          void qc.invalidateQueries({ queryKey: ["chat-conversations", scope] });
+        })
         .catch(() => undefined);
     },
     [qc, scope, transport],

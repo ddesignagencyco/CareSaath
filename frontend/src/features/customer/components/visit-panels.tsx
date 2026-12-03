@@ -21,7 +21,7 @@ import { Modal } from "@shared/ui/overlay";
 import { Select } from "@shared/ui/select";
 import { DisputeStatusBadge } from "@shared/status";
 import type { DisputeRow, PaymentMethod, VisitStatusHistory } from "@shared/caregiver-types";
-import type { CustomerVisitDetail } from "@shared/customer-types";
+import type { CustomerPayment, CustomerVisitDetail } from "@shared/customer-types";
 import type { IncidentPriority, VisitStatus } from "@shared/types";
 import { disputesApi, paymentsApi, visitsApi } from "@/features/customer/lib/api/customer";
 import { keys } from "@/features/customer/lib/api/keys";
@@ -309,7 +309,12 @@ export function PaymentPanel({ visit }: { visit: CustomerVisitDetail }) {
   // Payment is due during the booking AND after it completes (esp. cash-on-visit),
   // so keep the pay option until it's paid — not only while CONFIRMED.
   const payable = (visit.booking.status === "CONFIRMED" || visit.booking.status === "COMPLETED") && visit.status !== "CANCELLED" && visit.status !== "DECLINED";
-  const existing = payments.data?.items.find((p) => p.visitId === visit.id && (p.status === "PAID" || p.status === "PENDING"));
+  const listMatch = payments.data?.items.find((p) => p.visitId === visit.id && (p.status === "PAID" || p.status === "PENDING"));
+  const visitMatch = (visit as { payments?: CustomerPayment[] }).payments?.find(
+    (p) => p.status === "PAID" || p.status === "PENDING",
+  );
+  const existing = listMatch ?? visitMatch;
+  const canConfirmCash = ["CHECKED_IN", "IN_PROGRESS", "CHECKED_OUT", "COMPLETED"].includes(visit.status);
 
   const pay = useAction(() => paymentsApi.initiate({ visitId: visit.id, method }), {
     invalidate: [keys.payments],
@@ -361,8 +366,8 @@ export function PaymentPanel({ visit }: { visit: CustomerVisitDetail }) {
           <Button onClick={() => setOpen(true)}>{t("payNow")}</Button>
         )}
       </div>
-      {/* A PENDING non-cash payment blocks paying cash — let the customer abandon it. */}
-      {existing?.status === "PENDING" && existing.method !== "CASH" && (
+      {/* A PENDING online or unconfirmed cash payment blocks paying another way — let the customer cancel & switch. */}
+      {existing?.status === "PENDING" && (existing.method !== "CASH" || !existing.caregiverConfirmedAt) && (
         <button
           type="button"
           onClick={() => abandon.mutate(undefined)}
@@ -374,16 +379,16 @@ export function PaymentPanel({ visit }: { visit: CustomerVisitDetail }) {
       )}
       {existing?.status === "PAID" && existing.paidAt && <p className="mt-1 text-xs text-ink-500">{t("paidAt", { date: f.dateTime(existing.paidAt) })}</p>}
 
-      {/* Two-sided cash: confirm handing the money over, then wait for the caregiver. */}
+      {/* Two-sided cash: only confirm handing over cash once the caregiver has arrived/started the visit. */}
       {existing?.status === "PENDING" &&
         existing.method === "CASH" &&
         (existing.customerConfirmedAt ? (
           <p className="mt-2 text-sm text-ink-500">{t("cashWaitingCaregiver")}</p>
-        ) : (
+        ) : canConfirmCash ? (
           <Button className="mt-2 w-full" variant="secondary" loading={confirmCash.isPending} onClick={() => confirmCash.mutate(undefined)}>
             {t("confirmCash")}
           </Button>
-        ))}
+        ) : null)}
 
       {open && (
         <Modal

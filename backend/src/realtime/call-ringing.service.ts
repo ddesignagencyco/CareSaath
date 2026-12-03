@@ -84,6 +84,9 @@ export class CallRingingService implements OnModuleDestroy {
     calleeId: string,
     endEvent?: 'call.ended' | 'call.rejected',
   ): Promise<void> {
+    // Track per-call settlement & active state in Redis so answering/ending on Instance B
+    // cancels expiration even when the setTimeout timer lives on Instance A.
+    await this.redis.client.set(`call:settled:${callId}`, '1', 'EX', RING_SECONDS + 10);
     const timer = this.timers.get(callId);
     if (timer) clearTimeout(timer);
     this.timers.delete(callId);
@@ -109,6 +112,8 @@ export class CallRingingService implements OnModuleDestroy {
   private async expire(callId: string, calleeId: string): Promise<void> {
     this.timers.delete(callId);
     try {
+      const alreadySettled = await this.redis.client.get(`call:settled:${callId}`);
+      if (alreadySettled) return;
       const call = await this.prisma.callLog.findUnique({ where: { id: callId } });
       if (!call || call.status !== 'INITIATED') return;
       await this.calls.markMissed(callId);

@@ -48,6 +48,8 @@
     "matchedFare": "Matches your offer",
     "counterFare": "Counter-offer",
     "acceptOffer": "Accept & book",
+    "declineOffer": "Decline",
+    "offerDeclinedToast": "Offer declined",
     "offerAcceptedToast": "Caregiver confirmed! Opening your booking…",
     "noPatientText": "Add a patient profile before sending an urgent broadcast.",
     "addPatient": "Add patient",
@@ -192,7 +194,9 @@
     "arrivesInEta": "Arrives in ~{min} min",
     "awayKm": "{km} km away",
     "activeVisitEyebrow": "Active visit",
+    "noActiveVisit": "No active visit right now.",
     "openVisit": "Open visit",
+    "to": "to {time}",
     "orPickSpecific": "Or browse specific caregivers →",
     "services": {
       "NURSING": "Injections, IV, wound care",
@@ -464,6 +468,10 @@
         "title": "New caregiver offer received",
         "body": "A verified caregiver responded to your request. Review and accept their offer.",
         "bodyDetailed": "{name} offered {amount} per visit. Tap to review and confirm."
+      },
+      "callMissed": {
+        "title": "Missed call",
+        "body": "You missed an in-app call. Open messages to call back."
       }
     }
   }

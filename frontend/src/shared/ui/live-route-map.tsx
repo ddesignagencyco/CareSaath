@@ -4,6 +4,7 @@ import { Crosshair, Maximize2, Navigation } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type * as Leaflet from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { attachMapTiles } from "./map-tiles";
 import { Modal } from "@shared/ui/overlay";
 
 export interface LiveRouteMapProps {
@@ -96,9 +97,11 @@ function LeafletRouteCanvas({
   const lastRouteKeyRef = useRef<string>("");
   const fittedRef = useRef(false);
   const onDistanceRef = useRef(onDistance);
-  onDistanceRef.current = onDistance;
   const onRouteEtaRef = useRef(onRouteEta);
-  onRouteEtaRef.current = onRouteEta;
+  useEffect(() => {
+    onDistanceRef.current = onDistance;
+    onRouteEtaRef.current = onRouteEta;
+  }, [onDistance, onRouteEta]);
   // Incremented once async `import("leaflet")` finishes so the sync effect runs immediately.
   const [mapReady, setMapReady] = useState(0);
   const [tilesLoaded, setTilesLoaded] = useState(false);
@@ -115,7 +118,7 @@ function LeafletRouteCanvas({
   useEffect(() => {
     let cancelled = false;
     let observer: ResizeObserver | null = null;
-    let fallbackTimer: number | null = null;
+    let cleanupTiles: (() => void) | null = null;
 
     async function init() {
       if (!containerRef.current || mapRef.current) return;
@@ -133,39 +136,7 @@ function LeafletRouteCanvas({
         attributionControl: false,
       });
 
-      // Fast Esri/ArcGIS World Street Map CDN (free, no API key, no watermark)
-      // with automatic OpenStreetMap fallback on error or slow load (>4s).
-      let anyTileLoaded = false;
-      let fallbackAdded = false;
-      const addFallback = () => {
-        if (fallbackAdded || cancelled || !mapRef.current) return;
-        fallbackAdded = true;
-        const fb = L.tileLayer(
-          "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-          { maxZoom: 19 },
-        );
-        fb.on("tileload", () => {
-          if (!cancelled) setTilesLoaded(true);
-        });
-        fb.addTo(map);
-      };
-
-      const primaryTiles = L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-        {
-          maxZoom: 19,
-        },
-      );
-      primaryTiles.on("tileload", () => {
-        anyTileLoaded = true;
-        if (!cancelled) setTilesLoaded(true);
-      });
-      primaryTiles.on("tileerror", addFallback);
-      primaryTiles.addTo(map);
-
-      fallbackTimer = window.setTimeout(() => {
-        if (!anyTileLoaded) addFallback();
-      }, 4000);
+      cleanupTiles = attachMapTiles(L, map, () => cancelled, () => setTilesLoaded(true));
 
       const destMarker = L.marker([lat, lng], {
         icon: makePinIcon(L, destLabel, "#d97706"),
@@ -197,9 +168,7 @@ function LeafletRouteCanvas({
 
     return () => {
       cancelled = true;
-      if (fallbackTimer !== null) {
-        window.clearTimeout(fallbackTimer);
-      }
+      cleanupTiles?.();
       if (observer) {
         observer.disconnect();
         observer = null;
@@ -398,7 +367,7 @@ export function LiveRouteMap({
 
   return (
     <>
-      <div className={`relative z-0 overflow-hidden rounded-xl border border-ink-200 bg-ink-50 ${className ?? ""}`}>
+      <div className={`relative z-0 isolate overflow-hidden rounded-xl border border-ink-200 bg-ink-50 ${className ?? ""}`}>
         <LeafletRouteCanvas
           lat={dLat}
           lng={dLng}

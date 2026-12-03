@@ -308,4 +308,7 @@ export const careRequestsApi = {
   /** POST /customer/care-requests/:id/offers/:offerId/accept */
   acceptOffer: (requestId: string, offerId: string) =>
     http.post<AcceptCareOfferResult>(`/customer/care-requests/${requestId}/offers/${offerId}/accept`, {}),
+  /** POST /customer/care-requests/:id/offers/:offerId/decline */
+  declineOffer: (requestId: string, offerId: string) =>
+    http.post<{ ok: true }>(`/customer/care-requests/${requestId}/offers/${offerId}/decline`, {}),
 };

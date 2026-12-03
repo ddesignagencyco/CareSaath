@@ -11,6 +11,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { createHash, randomInt } from 'node:crypto';
 import { OtpPurpose, UserStatus, UserRole } from '../generated/prisma/client.js';
+import { maskValue } from '../common/crypto/field-encryption.js';
 import { PrismaService } from '../common/prisma/prisma.service.js';
 import { RedisService } from '../common/redis/redis.module.js';
 import { ConfigService } from '../config/platform-config.module.js';
@@ -74,7 +75,7 @@ export class AuthService {
     const html = renderOtpEmail({ code, purpose: label, ttlMinutes: minutes });
     this.email.sendEmail(to, otpEmailSubject(label), html).catch((err: Error) => {
       // The transport already logged the SMTP-level cause at error level.
-      this.logger.warn(`${purpose} OTP email to ${to} failed: ${err.message}`);
+      this.logger.warn(`${purpose} OTP email to ${maskValue(to, 4)} failed: ${err.message}`);
     });
   }
 
@@ -116,14 +117,6 @@ export class AuthService {
   }
 
   async requestOtp(phone: string): Promise<{ ttlSeconds: number }> {
-    // Login is for existing accounts only — never send a code to an unregistered
-    // number (sign-up has its own OTP flow). This surfaces "no account" at the
-    // number step instead of after the user types a code that could never verify.
-    const existing = await this.prisma.user.findUnique({ where: { phone } });
-    if (!existing) {
-      throw new NotFoundException('No account found with this number. Please sign up.');
-    }
-
     const rateKey = `otp:rl:${phone}`;
     const used = await this.redis.client.incr(rateKey);
     if (used === 1) {
@@ -131,6 +124,13 @@ export class AuthService {
     }
     if (used > OTP_REQUEST_LIMIT) {
       throw new ForbiddenException('Too many OTP requests, try again later');
+    }
+
+    // Login is for existing accounts only — never send a code to an unregistered
+    // number (sign-up has its own OTP flow).
+    const existing = await this.prisma.user.findUnique({ where: { phone } });
+    if (!existing) {
+      throw new NotFoundException('No account found with this number. Please sign up.');
     }
 
     const code = randomInt(100000, 1000000).toString();
@@ -161,7 +161,7 @@ export class AuthService {
         sentViaWhatsApp = true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`WhatsApp OTP failed for ${phone} (${msg}) — falling back to email OTP`);
+        this.logger.warn(`WhatsApp OTP failed for ${maskValue(phone)} (${msg}) — falling back to email OTP`);
       }
     }
 
@@ -313,7 +313,7 @@ export class AuthService {
         sentViaWhatsApp = true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        this.logger.warn(`WhatsApp SIGNUP OTP failed for ${dto.phone} (${msg}) — falling back to email OTP`);
+        this.logger.warn(`WhatsApp SIGNUP OTP failed for ${maskValue(dto.phone, 4)} (${msg}) — falling back to email OTP`);
       }
     }
 
@@ -566,11 +566,10 @@ export class AuthService {
   }
 
   async refresh(refreshToken: string): Promise<TokenPair> {
-    // Rotating refresh tokens with a Redis deny-list for used tokens.
-    // A brief grace period (30s) allows concurrent in-flight requests from the same
-    // client or across tabs to receive the newly rotated tokens instead of tripping reuse detection.
-    const denyKey = `jwt:deny:${refreshToken}`;
-    const rotatedKey = `jwt:rotated:${refreshToken}`;
+    // Hash refresh tokens before indexing Redis so bearer-equivalent tokens are never stored in keys.
+    const tokenDigest = this.hash(refreshToken);
+    const denyKey = `jwt:deny:${tokenDigest}`;
+    const rotatedKey = `jwt:rotated:${tokenDigest}`;
     const denyTtl = this.refreshTtlSeconds();
 
     const denied = await this.redis.client.get(denyKey);
@@ -579,7 +578,7 @@ export class AuthService {
       if (grace) return grace;
       throw new UnauthorizedException('Refresh token already used');
     }
-    let payload: { sub: string; role: UserRole; phone: string; type?: string };
+    let payload: { sub: string; role: UserRole; phone: string; type?: string; iat?: number };
     try {
       payload = await this.jwt.verifyAsync(refreshToken, {
         secret: process.env['JWT_REFRESH_SECRET'],
@@ -589,6 +588,13 @@ export class AuthService {
     }
     if (payload.type !== 'refresh') {
       throw new UnauthorizedException('Not a refresh token');
+    }
+    const revokedBeforeRaw = await this.redis.client.get(`user:revoked_before:${payload.sub}`).catch(() => null);
+    if (revokedBeforeRaw) {
+      const revokedBefore = Number(revokedBeforeRaw);
+      if (Number.isFinite(revokedBefore) && (payload.iat ?? 0) * 1000 < revokedBefore) {
+        throw new UnauthorizedException('Session has been revoked');
+      }
     }
     const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
     if (!user || user.status !== UserStatus.ACTIVE) {

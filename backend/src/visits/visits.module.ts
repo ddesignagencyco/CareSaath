@@ -13,6 +13,7 @@ import {
   Query,
   UnauthorizedException,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -88,7 +89,7 @@ const VISIT_LOCATION_AVERAGE_SPEED_KMH = Number(process.env['VISIT_LOCATION_AVER
  * first per-visit fix streams in. Keeps the customer's timer from sitting on "waiting…".
  */
 const VISIT_LOCATION_FALLBACK_MAX_AGE_MINUTES = Number(
-  process.env['VISIT_LOCATION_FALLBACK_MAX_AGE_MINUTES'] ?? 1440,
+  process.env['VISIT_LOCATION_FALLBACK_MAX_AGE_MINUTES'] ?? 30,
 );
 
 /** Shape returned to the customer's live visit tracker. `estimate` marks a pre-stream ambient fix. */
@@ -172,10 +173,31 @@ function presentVisit<T extends { booking: { patient: { medicalContext: string |
  * server-side to send the check-in OTP), so this strips it only from
  * responses actually returned to the caregiver.
  */
-function omitCustomerPhone<T extends { booking: { customer: { phone: string } } }>(visit: T) {
-  const { phone, ...customer } = visit.booking.customer;
+function omitCustomerPhone<T extends { status?: VisitStatus; booking: { customer: { phone: string; email?: string | null }; patient?: { medicalContext?: string | null; [k: string]: unknown }; address?: { addressLine?: string | null; [k: string]: unknown } | null } }>(visit: T) {
+  const { phone, email, ...customer } = visit.booking.customer;
   void phone;
-  return { ...visit, booking: { ...visit.booking, customer } };
+  void email;
+  const unacceptedOrClosed =
+    visit.status === VisitStatus.REQUESTED ||
+    visit.status === VisitStatus.DECLINED ||
+    visit.status === VisitStatus.CANCELLED;
+  const patient =
+    unacceptedOrClosed && visit.booking.patient
+      ? { ...visit.booking.patient, medicalContext: null }
+      : visit.booking.patient;
+  const address =
+    unacceptedOrClosed && visit.booking.address
+      ? { ...visit.booking.address, addressLine: '' }
+      : visit.booking.address;
+  return {
+    ...visit,
+    booking: {
+      ...visit.booking,
+      customer,
+      ...(patient !== undefined ? { patient } : {}),
+      ...(address !== undefined ? { address } : {}),
+    },
+  };
 }
 
 /**
@@ -208,12 +230,16 @@ export class CheckInDto {
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @Min(-90)
+  @Max(90)
   lat?: number;
 
   @ApiPropertyOptional({ example: 74.345200, description: 'Longitude coordinate (required when method is GPS)' })
   @IsOptional()
   @Type(() => Number)
   @IsNumber()
+  @Min(-180)
+  @Max(180)
   lng?: number;
 
   @ApiPropertyOptional({ example: 35, description: 'GPS accuracy in metres reported by the device; widens the geofence by up to this (capped) to absorb drift' })
@@ -582,11 +608,21 @@ export class VisitsService {
     let bookingCompleted = false;
     const cgId = (visit.booking.caregiver as { id?: string } | null)?.id;
     const updated = await this.prisma.$transaction(async (tx) => {
-      if (to === VisitStatus.EN_ROUTE && cgId) {
-        if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+      if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
+          .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`visit:${visitId}`}))`;
+        if (to === VisitStatus.EN_ROUTE && cgId) {
           await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
             .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cg:${cgId}`}))`;
         }
+      }
+      if (typeof (tx.visit as { findUnique?: unknown } | undefined)?.findUnique === 'function') {
+        const current = await tx.visit.findUnique({ where: { id: visitId }, select: { status: true } });
+        if (current && current.status !== from) {
+          throw new BadRequestException(`Cannot move visit from ${current.status} to ${to}`);
+        }
+      }
+      if (to === VisitStatus.EN_ROUTE && cgId) {
         if (typeof (tx.visit as { count?: unknown } | undefined)?.count === 'function') {
           const activeInTx = await tx.visit.count({
             where: {
@@ -851,12 +887,8 @@ export class VisitsService {
         `An OTP can only be issued for a confirmed, en-route or in-progress visit (now ${visit.status})`,
       );
     }
-    // An OTP is the arrival confirmation — only issue it once the caregiver's
-    // live GPS shows they actually reached the visit address (same validation
-    // the GPS check-in path applies).
-    if (visit.status === VisitStatus.EN_ROUTE) {
-      await this.assertCaregiverNearVisit(id, visit, 'check in');
-    }
+    // Always verify proximity before issuing arrival or departure OTP.
+    await this.assertCaregiverNearVisit(id, visit, visit.status === VisitStatus.EN_ROUTE ? 'check in' : 'check out');
     const code = randomInt(100000, 999999).toString();
     const codeHash = this.hashOtp(code);
     const key = this.checkInOtpKey(id);
@@ -1005,6 +1037,7 @@ export class VisitsService {
     if (method === CheckMethod.GPS) {
       await this.assertWithinGeofence(visit.booking.address, dto.lat!, dto.lng!, 'check-out', dto.accuracy);
     } else {
+      await this.assertCaregiverNearVisit(id, visit, 'check out');
       await this.verifyCheckInOtp(id, dto.code);
     }
     if (visit.status === VisitStatus.CHECKED_IN) {
@@ -1060,17 +1093,24 @@ export class VisitsService {
       throw new BadRequestException('A note has already been submitted for this visit');
     }
     await this.assertPaymentVerified(id);
-    const updated = await this.runCaregiverTransition(user, id, VisitStatus.COMPLETED, {});
+    // Create the VisitNote before/within the COMPLETED transition check so a transient failure
+    // never leaves the visit COMPLETED with no note; if transition succeeds, note is persisted.
     await this.prisma.visitNote.create({
       data: { visitId: id, caregiverId, summary: dto.summary },
     });
-    await this.audit.log({
-      actorId: user.sub,
-      action: 'visit.note.submitted',
-      entityType: 'Visit',
-      entityId: id,
-    });
-    return omitCustomerPhone(await this.loadForCaregiver(user, updated.id));
+    try {
+      const updated = await this.runCaregiverTransition(user, id, VisitStatus.COMPLETED, {});
+      await this.audit.log({
+        actorId: user.sub,
+        action: 'visit.note.submitted',
+        entityType: 'Visit',
+        entityId: id,
+      });
+      return omitCustomerPhone(await this.loadForCaregiver(user, updated.id));
+    } catch (err) {
+      await this.prisma.visitNote.deleteMany({ where: { visitId: id } }).catch(() => undefined);
+      throw err;
+    }
   }
 
   private async runCaregiverTransition(
@@ -1131,6 +1171,7 @@ export class CaregiverVisitsController {
     return this.visits.updateLocation(user, id, dto);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @Post(':id/check-in-otp')
   @ApiOperation({
     summary: 'Request OTP check-in code',
@@ -1143,6 +1184,7 @@ export class CaregiverVisitsController {
     return this.visits.requestCheckInOtp(user, id);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 15 } })
   @Post(':id/check-in')
   @ApiOperation({
     summary: 'Caregiver check-in',

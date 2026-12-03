@@ -46,6 +46,7 @@ import {
 import {
   BookingStatus,
   BookingType,
+  PaymentStatus,
   Prisma,
   UserRole,
   VisitStatus,
@@ -62,7 +63,12 @@ import { NotificationsModule, NotificationsService } from '../notifications/noti
 import { PromosModule, PromosService } from '../promos/promos.module.js';
 import { PlatformConfigModule, ConfigService } from '../config/platform-config.module.js';
 import { distanceMeters } from '../visits/visits.module.js';
-import { imminentConfirmedVisitWhere, scheduledVisitInstant } from '../common/pakistan-time.js';
+import {
+  expandScheduleOccurrences,
+  imminentConfirmedVisitWhere,
+  scheduledVisitInstant,
+  toDateOnlyUtc,
+} from '../common/pakistan-time.js';
 import { CaregiversModule, CaregiversService } from '../caregivers/caregivers.module.js';
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -94,7 +100,7 @@ const MAX_RESCHEDULES_PER_BOOKING = 3;
 const SAME_CAREGIVER_CANCEL_COOLDOWN_MINUTES = 30;
 
 function toDateOnly(value: string): Date {
-  return new Date(`${value}T00:00:00.000Z`);
+  return toDateOnlyUtc(value);
 }
 
 export class CreateBookingDto {
@@ -204,6 +210,7 @@ export class CreateBookingDto {
   @IsOptional()
   @IsInt()
   @Min(1000)
+  @Max(50_000_000)
   @Type(() => Number)
   offeredRate?: number;
 }
@@ -346,21 +353,7 @@ export function expandOccurrences(
   type: BookingType,
   weekdays: number[],
 ): Date[] {
-  const dates: Date[] = [];
-  if (type === BookingType.SINGLE) {
-    dates.push(startDate);
-    return dates;
-  }
-  const cursor = new Date(startDate);
-  while (cursor <= endDate) {
-    // JS getUTCDay: 0=Sun..6=Sat -> convert to 1=Mon..7=Sun
-    const isoDay = cursor.getUTCDay() === 0 ? 7 : cursor.getUTCDay();
-    if (weekdays.includes(isoDay)) {
-      dates.push(new Date(cursor));
-    }
-    cursor.setUTCDate(cursor.getUTCDate() + 1);
-  }
-  return dates;
+  return expandScheduleOccurrences(startDate, endDate, type, weekdays);
 }
 
 @Injectable()
@@ -582,6 +575,10 @@ export class BookingsService {
     if (occurrences.length === 0) {
       throw new BadRequestException('The recurrence rule produces no visits');
     }
+    const now = new Date();
+    if (!dto.isImmediate && scheduledVisitInstant(occurrences[0]!, dto.timeWindowEnd) <= now) {
+      throw new BadRequestException('Selected booking date and time window has already passed');
+    }
     if (dto.isImmediate) {
       await this.assertCaregiverNearby(caregiver, address);
     }
@@ -593,8 +590,6 @@ export class BookingsService {
       isImmediate: dto.isImmediate,
       excludeBookingId: dto.replaceExistingBookingId,
     });
-
-    const now = new Date();
     const respondWindowMinutes = await this.config.getNumber(
       dto.isImmediate ? 'booking.immediateRespondWindowMinutes' : 'booking.respondWindowMinutes',
     );
@@ -616,13 +611,16 @@ export class BookingsService {
     }
 
     let promoId: string | null = null;
+    let promoMaxUses: number | null = null;
     let discountAmount = 0;
     if (dto.promoCode) {
       const quote = await this.promos.quote(dto.promoCode, rateSnapshot, now, user.sub);
       promoId = quote.promo.id;
+      promoMaxUses = (quote.promo as { maxUses?: number | null }).maxUses ?? null;
       discountAmount = quote.discountAmount;
     }
 
+    let redeemedInTx = false;
     const { booking, replacedBooking } = await this.prisma.$transaction(async (tx) => {
       if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
         await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
@@ -638,6 +636,7 @@ export class BookingsService {
         occurrences,
         timeWindowStart: dto.timeWindowStart,
         timeWindowEnd: dto.timeWindowEnd,
+        excludeBookingId: dto.replaceExistingBookingId,
       });
       if (state.hasUnpaidPayment) {
         throw new ConflictException({
@@ -712,13 +711,30 @@ export class BookingsService {
           where: { bookingId: existing.id, status: { in: ['REQUESTED', 'CONFIRMED'] } },
           data: { status: 'CANCELLED' },
         });
-        if (existing.promoCodeId) {
+        const completedCount =
+          typeof (tx.visit as { count?: unknown } | undefined)?.count === 'function'
+            ? await tx.visit.count({ where: { bookingId: existing.id, status: VisitStatus.COMPLETED } })
+            : 0;
+        if (existing.promoCodeId && completedCount === 0) {
           await tx.promoCode.updateMany({
             where: { id: existing.promoCodeId, usesCount: { gt: 0 } },
             data: { usesCount: { decrement: 1 } },
           });
         }
         replaced = existing;
+      }
+
+      if (
+        promoId &&
+        typeof (tx as { promoCode?: { updateMany?: unknown } }).promoCode?.updateMany === 'function' &&
+        typeof (this.promos as { redeemInTx?: unknown }).redeemInTx === 'function'
+      ) {
+        await (this.promos as { redeemInTx: (t: unknown, id: string, max: number | null) => Promise<void> }).redeemInTx(
+          tx,
+          promoId,
+          promoMaxUses,
+        );
+        redeemedInTx = true;
       }
 
       const created = await tx.booking.create({
@@ -791,7 +807,7 @@ export class BookingsService {
       );
     }
 
-    if (promoId) {
+    if (promoId && !redeemedInTx) {
       await this.promos.redeem(promoId);
     }
 
@@ -835,6 +851,7 @@ export class BookingsService {
       occurrences?: Date[];
       timeWindowStart?: string;
       timeWindowEnd?: string;
+      excludeBookingId?: string;
     },
   ) {
     const unpaidPayment = db.payment?.findFirst
@@ -844,11 +861,28 @@ export class BookingsService {
             visit: {
               status: { in: [VisitStatus.CHECKED_OUT, VisitStatus.COMPLETED] },
               booking: { customerId },
+              payments: { none: { status: PaymentStatus.PAID } },
             },
           },
           select: { visitId: true },
         })
       : null;
+    const unpaidWithoutRow =
+      !unpaidPayment && typeof (db.visit as { findMany?: unknown } | undefined)?.findMany === 'function'
+        ? await db.visit
+            .findMany({
+              where: {
+                status: { in: [VisitStatus.CHECKED_OUT, VisitStatus.COMPLETED] },
+                booking: { customerId },
+                payments: { none: { status: PaymentStatus.PAID } },
+              },
+              take: 1,
+              select: { id: true },
+            })
+            .then((rows) => rows?.[0])
+            .catch(() => null)
+        : null;
+    const unpaidVisitIdResolved = unpaidPayment?.visitId ?? unpaidWithoutRow?.id ?? null;
 
     const liveVisit = await db.visit.findFirst({
       where: {
@@ -930,14 +964,14 @@ export class BookingsService {
       candidate?.occurrences &&
       candidate.occurrences.length > 0 &&
       candidate.timeWindowStart &&
-      candidate.timeWindowEnd &&
-      existingRaw === null
+      candidate.timeWindowEnd
     ) {
       overlappingCustomerVisit = await db.visit.findFirst({
         where: {
           status: { in: [VisitStatus.REQUESTED, ...COMMITTED_VISIT_STATUSES] },
           booking: {
             customerId,
+            ...(candidate.excludeBookingId ? { id: { not: candidate.excludeBookingId } } : {}),
             status: { in: [BookingStatus.REQUESTED, BookingStatus.CONFIRMED] },
           },
           scheduledDate: { in: candidate.occurrences },
@@ -988,8 +1022,8 @@ export class BookingsService {
         : null;
 
     return {
-      hasUnpaidPayment: Boolean(unpaidPayment),
-      unpaidVisitId: unpaidPayment?.visitId,
+      hasUnpaidPayment: Boolean(unpaidVisitIdResolved),
+      unpaidVisitId: unpaidVisitIdResolved,
       blockedByLiveVisit: Boolean(liveVisit) || existingHasLiveVisit,
       liveVisitId: liveVisit?.id ?? existingRaw?.visits?.find((v) => ACTIVE_VISIT_STATUSES.includes(v.status))?.id,
       liveBookingId: liveVisit?.bookingId ?? (existingHasLiveVisit ? existingRaw?.id : undefined),
@@ -1222,6 +1256,9 @@ export class BookingsService {
     if (booking.status === BookingStatus.CANCELLED || booking.status === BookingStatus.DECLINED) {
       throw new BadRequestException('Cannot attach documents to a closed booking');
     }
+    if (!file?.buffer) {
+      throw new BadRequestException('Prescription file is required');
+    }
     this.storage.validateUpload(file.mimetype, file.buffer.length);
     const stored = await this.storage.put(
       `bookings/${bookingId}/prescriptions`,
@@ -1354,6 +1391,9 @@ export class BookingsService {
     if (booking.status !== BookingStatus.REQUESTED) {
       throw new BadRequestException('Only requested bookings can be accepted');
     }
+    if (booking.respondBy && new Date(booking.respondBy).getTime() <= Date.now()) {
+      throw new ConflictException('This booking request has expired');
+    }
     const activeVisit = await this.prisma.visit.findFirst({
       where: { status: { in: ACTIVE_VISIT_STATUSES }, booking: { caregiverId } },
       select: { id: true },
@@ -1410,7 +1450,11 @@ export class BookingsService {
         await this.assertCaregiverSlotOpen(tx as { visit: PrismaService['visit'] }, caregiverId, slotCheckOpts);
       }
       const res = await tx.booking.updateMany({
-        where: { id, status: BookingStatus.REQUESTED },
+        where: {
+          id,
+          status: BookingStatus.REQUESTED,
+          ...(booking.respondBy ? { respondBy: { gt: new Date() } } : {}),
+        },
         data: { status: BookingStatus.CONFIRMED },
       });
       if (res?.count === 0) {
@@ -1650,6 +1694,10 @@ export class BookingsService {
     }
     await this.assertUnderDailyCancelLimit(this.prisma, user.sub);
     const cancelled = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
+          .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`cust:${user.sub}`})), pg_advisory_xact_lock(hashtext(${`cg:${booking.caregiverId}`}))`;
+      }
       const res = await tx.booking.updateMany({
         where: { id, status: { in: [BookingStatus.REQUESTED, BookingStatus.CONFIRMED] } },
         data: {
@@ -1666,8 +1714,18 @@ export class BookingsService {
         where: { bookingId: id, status: { in: ['REQUESTED', 'CONFIRMED'] } },
         data: { status: 'CANCELLED' },
       });
-      // No visit will happen — return the one-time promo redemption.
-      if (booking.promoCodeId) {
+      // Return promo credit only when zero visits completed/paid on this booking.
+      const completedVisitCount =
+        typeof (tx.visit as { count?: unknown } | undefined)?.count === 'function'
+          ? await tx.visit.count({ where: { bookingId: id, status: VisitStatus.COMPLETED } })
+          : 0;
+      const paidPaymentCount =
+        typeof (tx as { payment?: { count?: unknown } }).payment?.count === 'function'
+          ? await (tx as { payment: { count: PrismaService['payment']['count'] } }).payment.count({
+              where: { status: PaymentStatus.PAID, visit: { bookingId: id } },
+            })
+          : 0;
+      if (booking.promoCodeId && completedVisitCount === 0 && paidPaymentCount === 0) {
         await tx.promoCode.updateMany({
           where: { id: booking.promoCodeId, usesCount: { gt: 0 } },
           data: { usesCount: { decrement: 1 } },
@@ -1734,6 +1792,23 @@ export class BookingsService {
     if (!reschedulable.includes(visit.status as (typeof reschedulable)[number])) {
       throw new BadRequestException('Only requested or confirmed visits can be rescheduled');
     }
+    const targetDate = toDateOnly(dto.newDate);
+    if (scheduledVisitInstant(targetDate, dto.timeWindowEnd) <= new Date()) {
+      throw new BadRequestException('Rescheduled date and time window has already passed');
+    }
+    if (booking.status === BookingStatus.CONFIRMED) {
+      const noticeMinutes = await this.config.getNumber('booking.cancelNoticeMinutes').catch(() => 0);
+      if (noticeMinutes > 0 && visit.scheduledDate && visit.timeWindowStart && visit.timeWindowEnd) {
+        const nowMs = Date.now();
+        const startMs = scheduledVisitInstant(new Date(visit.scheduledDate), visit.timeWindowStart).getTime();
+        const endMs = scheduledVisitInstant(new Date(visit.scheduledDate), visit.timeWindowEnd).getTime();
+        if (endMs > nowMs && startMs - noticeMinutes * 60_000 <= nowMs) {
+          throw new BadRequestException(
+            'Cannot reschedule a confirmed visit within the required notice window before it starts',
+          );
+        }
+      }
+    }
     const priorReschedules = await this.prisma.visit.count({
       where: { bookingId, rescheduledFromId: { not: null } },
     });
@@ -1742,13 +1817,13 @@ export class BookingsService {
         'Reschedule limit reached for this booking. Please keep this slot or cancel if you need a new plan.',
       );
     }
-    // Don't let the replacement overlap another visit the caregiver has committed to.
+    // Don't let the replacement overlap another visit the caregiver OR customer has committed to.
     const clash = await this.prisma.visit.findMany({
       where: {
         status: { in: COMMITTED_VISIT_STATUSES },
         id: { not: visit.id },
         booking: { caregiverId: booking.caregiver.id },
-        scheduledDate: toDateOnly(dto.newDate),
+        scheduledDate: targetDate,
         timeWindowStart: { lt: dto.timeWindowEnd },
         timeWindowEnd: { gt: dto.timeWindowStart },
       },
@@ -1758,12 +1833,41 @@ export class BookingsService {
     if (clash.length > 0) {
       throw new ConflictException('That time overlaps another visit the caregiver has confirmed');
     }
+    const custClash = await this.prisma.visit.findMany({
+      where: {
+        status: { in: [VisitStatus.REQUESTED, ...COMMITTED_VISIT_STATUSES] },
+        id: { not: visit.id },
+        booking: { customerId: user.sub, status: { in: [BookingStatus.REQUESTED, BookingStatus.CONFIRMED] } },
+        scheduledDate: targetDate,
+        timeWindowStart: { lt: dto.timeWindowEnd },
+        timeWindowEnd: { gt: dto.timeWindowStart },
+      },
+      take: 1,
+      select: { id: true },
+    });
+    if (custClash.length > 0) {
+      throw new ConflictException('That time overlaps another visit in your schedule');
+    }
 
     const replacement = await this.prisma.$transaction(async (tx) => {
-      await tx.visit.update({
-        where: { id: visit.id },
-        data: { status: 'CANCELLED' },
-      });
+      if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
+          .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`visit:${visit.id}`})), pg_advisory_xact_lock(hashtext(${`cg:${booking.caregiver.id}`}))`;
+      }
+      if (typeof (tx.visit as { updateMany?: unknown }).updateMany === 'function') {
+        const res = await tx.visit.updateMany({
+          where: { id: visit.id, status: { in: ['REQUESTED', 'CONFIRMED'] } },
+          data: { status: 'CANCELLED' },
+        });
+        if (res?.count === 0) {
+          throw new ConflictException('This visit can no longer be rescheduled');
+        }
+      } else {
+        await tx.visit.update({
+          where: { id: visit.id },
+          data: { status: 'CANCELLED' },
+        });
+      }
       await tx.visitStatusHistory.create({
         data: {
           visitId: visit.id,
@@ -1775,7 +1879,7 @@ export class BookingsService {
       const created = await tx.visit.create({
         data: {
           bookingId,
-          scheduledDate: toDateOnly(dto.newDate),
+          scheduledDate: targetDate,
           timeWindowStart: dto.timeWindowStart,
           timeWindowEnd: dto.timeWindowEnd,
           status: booking.status === BookingStatus.CONFIRMED ? 'CONFIRMED' : 'REQUESTED',
@@ -1785,6 +1889,23 @@ export class BookingsService {
       await tx.visitStatusHistory.create({
         data: { visitId: created.id, toStatus: created.status, actorId: user.sub },
       });
+      if (typeof (tx as { payment?: { updateMany?: unknown } }).payment?.updateMany === 'function') {
+        await (tx as { payment: { updateMany: PrismaService['payment']['updateMany'] } }).payment.updateMany({
+          where: { visitId: visit.id },
+          data: { visitId: created.id },
+        });
+      }
+      if (booking.type === BookingType.SINGLE && typeof (tx as { booking?: { update?: unknown } }).booking?.update === 'function') {
+        await tx.booking.update({
+          where: { id: bookingId },
+          data: {
+            startDate: targetDate,
+            endDate: targetDate,
+            timeWindowStart: dto.timeWindowStart,
+            timeWindowEnd: dto.timeWindowEnd,
+          },
+        });
+      }
       return created;
     });
 
@@ -1943,7 +2064,7 @@ export class CustomerBookingsController {
       },
     },
   })
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10 * 1024 * 1024 } }))
   uploadPrescription(
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,

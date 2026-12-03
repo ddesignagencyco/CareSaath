@@ -9,6 +9,7 @@ import { useTranslations } from "next-intl";
 import { useEffect } from "react";
 import { Logo, LogoMark } from "@shared/brand";
 import { LanguageToggle } from "@shared/i18n/language-toggle";
+import { hasStoredLocale, useLocaleControl } from "@shared/i18n/provider";
 import { useSidebarCollapsed } from "@shared/lib/use-sidebar-collapsed";
 import { formatPkMobile } from "@shared/lib/phone";
 import { IconButton } from "@shared/ui/button";
@@ -21,6 +22,7 @@ import { session } from "@/features/customer/lib/api/session";
 import { CallProvider } from "@shared/chat/call-context";
 import { keys } from "@/features/customer/lib/api/keys";
 import { useRealtime } from "@shared/api/realtime";
+import { sessionRole } from "@shared/api/session";
 import { usePermissionPrime } from "@shared/hooks/use-permission-prime";
 import { usePushNotifications } from "@shared/hooks/use-push-notifications";
 import { useMe, useSessionRaw, useSignOut } from "@/features/customer/lib/auth";
@@ -99,6 +101,7 @@ function useUnread(enabled: boolean) {
 export function CustomerShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const { setLocale } = useLocaleControl();
   const t = useTranslations("customerA.shell");
   const tn = useTranslations("common.nav");
   const cn = useTranslations("customerA.notifications");
@@ -124,8 +127,17 @@ export function CustomerShell({ children }: { children: React.ReactNode }) {
     if (unauthorized) signOut();
   }, [unauthorized, signOut]);
   useEffect(() => {
-    if (hydrated && !raw) router.replace("/login?next=/customer");
+    if (!hydrated || raw) return;
+    const role = sessionRole();
+    if (role === "CAREGIVER") router.replace("/caregiver");
+    else if (role === "ADMIN") router.replace("/admin");
+    else router.replace("/login?next=/customer");
   }, [hydrated, raw, router]);
+  useEffect(() => {
+    const pref = me.data?.preferredLanguage;
+    if (!pref || hasStoredLocale("caresaath.customer.locale")) return;
+    setLocale(pref === "UR" ? "ur" : "en");
+  }, [me.data?.preferredLanguage, setLocale]);
 
   if (hydrated && !raw) return null;
 
@@ -142,7 +154,9 @@ export function CustomerShell({ children }: { children: React.ReactNode }) {
         )}
       >
         <div className={clsx("flex h-16 shrink-0 items-center", collapsed ? "justify-center" : "px-5")}>
-          {collapsed ? <LogoMark className="size-9" /> : <Logo subtitle={t("product")} />}
+          <Link href="/" aria-label="CareSaath home" className="transition-opacity hover:opacity-85">
+            {collapsed ? <LogoMark className="size-9" /> : <Logo subtitle={t("product")} />}
+          </Link>
         </div>
         <nav aria-label={tn("main")} className={clsx("flex-1 overflow-x-hidden overflow-y-auto pt-4 pb-6", collapsed ? "space-y-3 px-2" : "space-y-6 px-3")}>
           {SIDEBAR_GROUPS.map((group, gi) => (
@@ -211,7 +225,7 @@ export function CustomerShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <header className="sticky top-0 z-20 flex h-14 items-center gap-2.5 border-b border-ink-100 bg-white/95 px-4 backdrop-blur sm:px-6 lg:h-16">
-        <Link href="/customer" className="lg:hidden" aria-label={tn("home")}>
+        <Link href="/" className="lg:hidden" aria-label="CareSaath home">
           <LogoMark className="size-8" />
         </Link>
         <div className="hidden lg:block">
@@ -265,7 +279,7 @@ export function CustomerShell({ children }: { children: React.ReactNode }) {
       <main className="mx-auto w-full max-w-[1680px] px-4 pt-5 pb-28 sm:px-6 lg:px-8 lg:pt-8 lg:pb-12">{children}</main>
 
       <nav aria-label={tn("main")} className="fixed inset-x-0 bottom-0 z-30 border-t border-ink-100 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
-        <ul className="mx-auto grid max-w-md grid-cols-5">
+        <ul className="mx-auto grid max-w-md grid-cols-4">
           {NAV.map((item) => {
             const active = isActive(pathname, item.href) || (item.href === "/customer/bookings" && pathname.startsWith("/customer/visits"));
             const Icon = item.icon;

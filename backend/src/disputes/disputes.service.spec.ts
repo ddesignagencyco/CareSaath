@@ -135,10 +135,19 @@ describe('DisputesService', () => {
 
   it('assigns a dispute to a named admin', async () => {
     prisma.dispute.findUnique.mockResolvedValue({ id: 'd-1', status: 'OPEN' });
+    prisma.user.findFirst.mockResolvedValue({ id: 'other-admin' });
     prisma.dispute.update.mockResolvedValue({ id: 'd-1', assignedAdminId: 'other-admin' });
     await service.assign(admin, 'd-1', { adminId: 'other-admin' });
     expect(prisma.dispute.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: { assignedAdminId: 'other-admin' } }),
+    );
+  });
+
+  it('rejects assigning a dispute to a non-admin or inactive user', async () => {
+    prisma.dispute.findUnique.mockResolvedValue({ id: 'd-1', status: 'OPEN' });
+    prisma.user.findFirst.mockResolvedValue(null);
+    await expect(service.assign(admin, 'd-1', { adminId: 'not-admin' })).rejects.toThrow(
+      'Assigned user must be an active admin',
     );
   });
 

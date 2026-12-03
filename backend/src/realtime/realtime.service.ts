@@ -62,11 +62,27 @@ export class RealtimeService {
     this.server = server;
   }
 
-  /** Returns true if at least one live socket is currently joined to the user's room. */
+  /** Returns true if at least one live socket is currently joined to the user's room locally. */
   isUserConnected(userId: string): boolean {
-    if (!this.server) return true;
+    if (!this.server) return false;
     const room = this.server.sockets.adapter.rooms.get(userRoom(userId));
     return Boolean(room && room.size > 0);
+  }
+
+  /** Cluster-aware check (queries Redis adapter when attached) for whether a user has an active socket. */
+  async isUserConnectedCluster(userId: string): Promise<boolean> {
+    if (!this.server) return false;
+    const sockets = await this.server.in(userRoom(userId)).fetchSockets().catch(() => null);
+    if (sockets) return sockets.length > 0;
+    return this.isUserConnected(userId);
+  }
+
+  /** Force-disconnect all live sockets for a user (used on account deactivation / session revocation). */
+  disconnectUser(userId: string, reason = 'Session revoked, please sign in again'): void {
+    if (!this.server) return;
+    const room = userRoom(userId);
+    this.server.to(room).emit('auth.expired', { message: reason });
+    this.server.in(room).disconnectSockets(true);
   }
 
   /** Emit to the audience. A socket in several matching rooms still gets it once. */

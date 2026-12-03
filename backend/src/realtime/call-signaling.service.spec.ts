@@ -90,8 +90,8 @@ describe('CallSignalingService call lifecycle', () => {
   it('marks a call connected', async () => {
     const { service, prisma } = makeService();
     await service.markConnected('call-1');
-    expect(prisma.callLog.update).toHaveBeenCalledWith({
-      where: { id: 'call-1' },
+    expect(prisma.callLog.updateMany).toHaveBeenCalledWith({
+      where: { id: 'call-1', status: 'INITIATED' },
       data: { status: 'CONNECTED' },
     });
   });
@@ -100,11 +100,11 @@ describe('CallSignalingService call lifecycle', () => {
     const { service, prisma } = makeService();
     prisma.callLog.findUnique.mockResolvedValue({ id: 'call-1', startedAt: new Date(Date.now() - 30_000) });
     await service.markEnded('call-1');
-    expect(prisma.callLog.update).toHaveBeenCalledWith({
-      where: { id: 'call-1' },
+    expect(prisma.callLog.updateMany).toHaveBeenCalledWith({
+      where: { id: 'call-1', status: { in: ['INITIATED', 'CONNECTED'] } },
       data: expect.objectContaining({ status: 'ENDED', durationSec: expect.any(Number) }),
     });
-    const durationSec = (prisma.callLog.update.mock.calls[0]![0] as { data: { durationSec: number } }).data
+    const durationSec = (prisma.callLog.updateMany.mock.calls[0]![0] as { data: { durationSec: number } }).data
       .durationSec;
     expect(durationSec).toBeGreaterThanOrEqual(29);
   });
@@ -112,8 +112,8 @@ describe('CallSignalingService call lifecycle', () => {
   it('marks a call rejected', async () => {
     const { service, prisma } = makeService();
     await service.markRejected('call-1');
-    expect(prisma.callLog.update).toHaveBeenCalledWith({
-      where: { id: 'call-1' },
+    expect(prisma.callLog.updateMany).toHaveBeenCalledWith({
+      where: { id: 'call-1', status: 'INITIATED' },
       data: expect.objectContaining({ status: 'REJECTED' }),
     });
   });

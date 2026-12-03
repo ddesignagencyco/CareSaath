@@ -67,6 +67,24 @@ describe("PaymentPanel", { timeout: 15_000 }, () => {
     // The redirecting toast only renders on the gateway (checkoutUrl) branch.
     expect(await screen.findByText(en.payment.redirecting)).toBeInTheDocument();
   });
+
+  it("hides 'Confirm cash' before caregiver arrives and allows switching away from unconfirmed cash", async () => {
+    const pendingCash = {
+      items: [{ id: "pay-c1", visitId: "v1", method: "CASH", status: "PENDING", amount: 250000, customerConfirmedAt: null, caregiverConfirmedAt: null }],
+      page: 1,
+      limit: 100,
+      total: 1,
+    };
+    mockFetch(router({ "GET /customer/payments": pendingCash }));
+    const { rerender } = renderWithProviders(<PaymentPanel visit={visitDetail({ status: "CONFIRMED" })} />, { storageKey: STORAGE_KEY });
+
+    expect(await screen.findByText(en.payment.cashDue)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en.payment.confirmCash })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: en.payment.payAnotherWay })).toBeInTheDocument();
+
+    rerender(<PaymentPanel visit={visitDetail({ status: "CHECKED_IN" })} />);
+    expect(await screen.findByRole("button", { name: en.payment.confirmCash })).toBeInTheDocument();
+  });
 });
 
 describe("LiveLocationMap", { timeout: 15_000 }, () => {

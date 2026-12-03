@@ -172,13 +172,22 @@ export function apiAccessKeyMiddleware(rawKey: string | undefined) {
   const key = resolveApiAccessKey(rawKey);
   const cookieValue = key ? sha256(key).toString('hex') : '';
 
+  const signInAttempts = new Map<string, { count: number; resetAt: number }>();
   const handleSignIn = (
     req: Request,
     res: Response,
     body: { key?: string; next?: string },
   ): void => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const entry = signInAttempts.get(ip);
+    if (entry && entry.resetAt > now && entry.count >= 20) {
+      res.status(429).json({ statusCode: 429, error: 'Too Many Requests', message: 'Too many failed access attempts' });
+      return;
+    }
     const target = safeRedirectTarget(body.next);
     if (typeof body.key === 'string' && safeEqual(body.key, key as string)) {
+      signInAttempts.delete(ip);
       const secure = req.secure ? '; Secure' : '';
       res.setHeader(
         'Set-Cookie',
@@ -187,6 +196,8 @@ export function apiAccessKeyMiddleware(rawKey: string | undefined) {
       res.redirect(303, target);
       return;
     }
+    const nextEntry = entry && entry.resetAt > now ? { count: entry.count + 1, resetAt: entry.resetAt } : { count: 1, resetAt: now + 15 * 60_000 };
+    signInAttempts.set(ip, nextEntry);
     sendSignIn(res, target, true, 401);
   };
 

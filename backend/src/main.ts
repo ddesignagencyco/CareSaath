@@ -11,7 +11,33 @@ import { PrismaService } from './common/prisma/prisma.service.js';
 import { EmailService } from './email/email.service.js';
 import { initWhatsApp } from './services/whatsappOtp.service.js';
 
+function validateProductionSecrets(): void {
+  if (process.env['NODE_ENV'] !== 'production' || process.env['VITEST']) {
+    return;
+  }
+  const missing = [
+    'JWT_ACCESS_SECRET',
+    'JWT_REFRESH_SECRET',
+    'CNIC_ENCRYPTION_KEY',
+    'PAYOUT_ENCRYPTION_KEY',
+  ].filter((name) => {
+    const val = (process.env[name] ?? '').trim();
+    return !val || val === 'change-me' || val.length < 16;
+  });
+  const medicalKey = (process.env['MEDICAL_ENCRYPTION_KEY'] ?? process.env['MEDICAL_DATA_KEY'] ?? '').trim();
+  if (!medicalKey || medicalKey === 'change-me' || medicalKey.length < 16) {
+    missing.push('MEDICAL_ENCRYPTION_KEY');
+  }
+  if (process.env['JWT_ACCESS_SECRET'] && process.env['JWT_ACCESS_SECRET'] === process.env['JWT_REFRESH_SECRET']) {
+    missing.push('JWT_REFRESH_SECRET (must differ from JWT_ACCESS_SECRET)');
+  }
+  if (missing.length > 0) {
+    throw new Error(`Invalid production secrets configuration: ${missing.join(', ')}`);
+  }
+}
+
 async function bootstrap() {
+  validateProductionSecrets();
   const app = await NestFactory.create(AppModule, { rawBody: true });
   // Behind Render's load balancer: trust the first proxy hop so req.ip (used by the
   // rate limiter) is the real client, not the proxy.

@@ -16,6 +16,16 @@ const LocaleContext = createContext<LocaleControl>({ locale: "en", setLocale: ()
 /** Current locale and a setter (persists for the enclosing section). */
 export const useLocaleControl = () => useContext(LocaleContext);
 
+/** True if the user already chose a locale on this device for `storageKey`. */
+export function hasStoredLocale(storageKey: string): boolean {
+  if (memoryLocales.has(storageKey)) return true;
+  try {
+    return localStorage.getItem(storageKey) !== null;
+  } catch {
+    return false;
+  }
+}
+
 function subscribe(onChange: () => void) {
   window.addEventListener(EVENT, onChange);
   window.addEventListener("storage", onChange);

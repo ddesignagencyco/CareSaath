@@ -10,16 +10,23 @@ import type { VisitStatus } from "../types";
 /** @db.Date "YYYY-MM-DDT00:00:00.000Z" -> "YYYY-MM-DD" (no timezone shift). */
 export const dayKey = (dateOnly: string) => dateOnly.slice(0, 10);
 
+const PKT_DAY_F = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Karachi",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/** Calendar YYYY-MM-DD in Asia/Karachi so customer/caregiver views stay aligned across OS timezones. */
 export function localDayKey(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return PKT_DAY_F.format(new Date(ms));
 }
 
-/** Visit start as epoch ms in local time. */
+/** Visit start as epoch ms in Asia/Karachi (UTC+5, no DST). */
 export function visitStart(dateOnly: string, hhmm: string): number {
   const [y, m, d] = dayKey(dateOnly).split("-").map(Number);
   const [h, min] = hhmm.split(":").map(Number);
-  return new Date(y, m - 1, d, h, min, 0, 0).getTime();
+  return Date.UTC(y, m - 1, d, h - 5, min, 0, 0);
 }
 
 export const mapsUrl = (a: Pick<Address, "latitude" | "longitude">) =>

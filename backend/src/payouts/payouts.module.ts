@@ -32,6 +32,7 @@ import {
   PayoutStatus,
   Prisma,
   UserRole,
+  VisitStatus,
 } from '../generated/prisma/client.js';
 import { AuditService } from '../common/audit/audit.module.js';
 import {
@@ -347,7 +348,10 @@ export class PayoutsService {
     const [availableAgg, pendingAgg, paidAgg, requests] = await this.prisma.$transaction([
       this.prisma.payment.aggregate({
         where: {
-          visit: { booking: { caregiverId } },
+          visit: {
+            booking: { caregiverId },
+            status: { notIn: [VisitStatus.CANCELLED, VisitStatus.DECLINED] },
+          },
           status: PaymentStatus.PAID,
           payoutRequestId: null,
         },
@@ -405,7 +409,10 @@ export class PayoutsService {
     const { payout, lockedAmount, chosen } = await this.prisma.$transaction(async (tx) => {
       const eligible = await tx.payment.findMany({
         where: {
-          visit: { booking: { caregiverId } },
+          visit: {
+            booking: { caregiverId },
+            status: { notIn: [VisitStatus.CANCELLED, VisitStatus.DECLINED] },
+          },
           status: PaymentStatus.PAID,
           payoutRequestId: null,
         },
@@ -565,23 +572,34 @@ export class PayoutsService {
       throw new BadRequestException('A reason is required to reject a payout');
     }
     await this.prisma.$transaction(async (tx) => {
-      const result = await tx.payoutRequest.update({
-        where: { id },
-        data: {
-          status: to,
-          ...(to === PayoutStatus.REJECTED ? { processedAt: new Date() } : {}),
-          ...(to === PayoutStatus.TRANSFERRED
-            ? {
-                transferredAt: new Date(),
-                transferReference: dto.reference ?? dto.note ?? null,
-                issueReportedAt: null,
-                issueNote: null,
-              }
-            : {}),
-          ...(dto.note !== undefined ? { note: dto.note } : {}),
-          ...(to === PayoutStatus.REJECTED ? { rejectionReason: dto.reason } : {}),
-        },
-      });
+      if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
+          .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`payout:${id}`}))`;
+      }
+      try {
+        await tx.payoutRequest.update({
+          where: { id, status: payout.status },
+          data: {
+            status: to,
+            ...(to === PayoutStatus.REJECTED ? { processedAt: new Date() } : {}),
+            ...(to === PayoutStatus.TRANSFERRED
+              ? {
+                  transferredAt: new Date(),
+                  transferReference: dto.reference ?? dto.note ?? null,
+                  issueReportedAt: null,
+                  issueNote: null,
+                }
+              : {}),
+            ...(dto.note !== undefined ? { note: dto.note } : {}),
+            ...(to === PayoutStatus.REJECTED ? { rejectionReason: dto.reason } : {}),
+          },
+        });
+      } catch (err) {
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+          throw new ConflictException('Payout request was already processed by another admin');
+        }
+        throw err;
+      }
       // Releasing a rejected payout frees its payments for a new request.
       if (to === PayoutStatus.REJECTED) {
         await tx.payment.updateMany({
@@ -589,7 +607,6 @@ export class PayoutsService {
           data: { payoutRequestId: null },
         });
       }
-      return result;
     });
     const detailed = await this.prisma.payoutRequest.findUniqueOrThrow({
       where: { id },

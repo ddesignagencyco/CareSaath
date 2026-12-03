@@ -102,6 +102,21 @@ export function useHydrated(): boolean {
   return useSyncExternalStore(subscribeBootstrap, sessionReady, () => false);
 }
 
+function subscribeSessionRole(cb: () => void): () => void {
+  const unsubBoot = subscribeBootstrap(cb);
+  if (typeof window === "undefined") return unsubBoot;
+  window.addEventListener(SESSION_EVENT, cb);
+  return () => {
+    unsubBoot();
+    window.removeEventListener(SESSION_EVENT, cb);
+  };
+}
+
+/** Reactive signed-in role synced with SessionBootstrap and login/logout events. */
+export function useSessionRole(): string | undefined {
+  return useSyncExternalStore(subscribeSessionRole, sessionRole, () => undefined);
+}
+
 /** Test-only: clear all in-memory session state between tests. */
 export function __resetSessionForTests(): void {
   memory.clear();

@@ -14,6 +14,8 @@ import type { JwtService } from '@nestjs/jwt';
  * (FR-C5), visit reschedule (FR-C13), SOS (FR-C14) and CNIC/medical-context
  * encryption at rest.
  */
+const futureDay = (daysAhead: number) => new Date(Date.now() + daysAhead * 86_400_000).toISOString().slice(0, 10);
+
 describe('Phase 9 completions (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
@@ -102,6 +104,7 @@ describe('Phase 9 completions (e2e)', () => {
     await prisma.incidentEvent.deleteMany({ where: { actorId: { in: createdUserIds } } });
     await prisma.safetyIncident.deleteMany({ where: { reportedById: { in: createdUserIds } } });
     await prisma.prescriptionDocument.deleteMany({ where: { booking: { customerId } } });
+    await prisma.payment.deleteMany({ where: { visit: { booking: { customerId } } } });
     await prisma.visitStatusHistory.deleteMany({ where: { visit: { booking: { customerId } } } });
     await prisma.otpCode.deleteMany({ where: { visitId: { not: null } } });
     await prisma.visit.deleteMany({ where: { booking: { customerId } } });
@@ -178,8 +181,8 @@ describe('Phase 9 completions (e2e)', () => {
         patientId,
         caregiverId: caregiverProfileId,
         addressId,
-        startDate: '2026-05-04',
-        endDate: '2026-05-04',
+        startDate: futureDay(10),
+        endDate: futureDay(10),
         timeWindowStart: '09:00',
         timeWindowEnd: '11:00',
       });
@@ -215,6 +218,15 @@ describe('Phase 9 completions (e2e)', () => {
   });
 
   it('checks in via OTP issued to the customer (FR-CG7)', async () => {
+    // Move the scheduled slot into the active travel window (PKT +5m) so en-route is permitted.
+    const pktSoon = new Date(Date.now() + 5 * 60_000 + 5 * 3_600_000);
+    await prisma.visit.update({
+      where: { id: visitId },
+      data: {
+        scheduledDate: new Date(`${pktSoon.toISOString().slice(0, 10)}T00:00:00.000Z`),
+        timeWindowStart: pktSoon.toISOString().slice(11, 16),
+      },
+    });
     const enRoute = await request(app.getHttpServer())
       .post(`/api/v1/caregiver/visits/${visitId}/en-route`)
       .set(bearer(caregiverToken));
@@ -269,9 +281,20 @@ describe('Phase 9 completions (e2e)', () => {
   });
 
   it('reschedules a confirmed visit into a linked replacement (FR-C13)', async () => {
-    // Finish the earlier active visit so the customer can open a new booking under the 1-active-booking rule.
+    // Finish & settle the earlier active visit so the customer can open a new booking under the unpaid-visit rule.
     await prisma.visit.update({ where: { id: visitId }, data: { status: 'COMPLETED' } });
     await prisma.booking.update({ where: { id: bookingId }, data: { status: 'COMPLETED' } });
+    await prisma.payment.create({
+      data: {
+        visitId,
+        method: 'CASH',
+        status: 'PAID',
+        amount: 6000,
+        commissionAmount: 900,
+        caregiverAmount: 5100,
+        paidAt: new Date(),
+      },
+    });
 
     const create = await request(app.getHttpServer())
       .post('/api/v1/customer/bookings')
@@ -280,8 +303,8 @@ describe('Phase 9 completions (e2e)', () => {
         patientId,
         caregiverId: caregiverProfileId,
         addressId,
-        startDate: '2026-05-11',
-        endDate: '2026-05-11',
+        startDate: futureDay(17),
+        endDate: futureDay(17),
         timeWindowStart: '09:00',
         timeWindowEnd: '11:00',
       });
@@ -297,7 +320,7 @@ describe('Phase 9 completions (e2e)', () => {
       .set(bearer(customerToken))
       .send({
         visitId: targetVisitId,
-        newDate: '2026-05-12',
+        newDate: futureDay(18),
         timeWindowStart: '10:00',
         timeWindowEnd: '12:00',
       });

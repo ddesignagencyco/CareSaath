@@ -38,6 +38,16 @@ describe("requests page", () => {
     expect(await screen.findByText(/You earn Rs\s?2,125\/visit after 15% commission/)).toBeInTheDocument();
   });
 
+  it("keeps full caregiver rateSnapshot even when customer used a promo discount", async () => {
+    backend((c) =>
+      c.method === "GET" && apiPath(c) === "/caregiver/bookings"
+        ? page([requestItem({ rateSnapshot: 2500_00, discountAmount: 500_00 })])
+        : undefined,
+    );
+    renderWithProviders(<RequestsPage />, { storageKey: LOCALE_KEY });
+    expect(await screen.findByText(/You earn Rs\s?2,125\/visit after 15% commission/)).toBeInTheDocument();
+  });
+
   it("Accept posts to /caregiver/bookings/:id/accept", async () => {
     const user = userEvent.setup();
     const f = backend();

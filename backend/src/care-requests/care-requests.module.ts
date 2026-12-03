@@ -18,6 +18,7 @@ import {
   Query,
   Body,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
@@ -40,6 +41,7 @@ import {
   BookingType,
   CareOfferStatus,
   CareRequestStatus,
+  PaymentStatus,
   Prisma,
   Specialty,
   UserRole,
@@ -448,6 +450,7 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
         currentLng: true,
       },
     });
+
     const metersPerMinute = (Math.max(speedKmh, 1) * 1000) / 60;
     const isGlobalTier = params.radiusMeters >= RADIUS_TIERS_METERS[RADIUS_TIERS_METERS.length - 1]!;
     return candidates
@@ -588,7 +591,7 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
   }) {
     const offers = await Promise.all(
       (req.offers ?? [])
-        .filter((o) => o.status !== CareOfferStatus.WITHDRAWN)
+        .filter((o) => o.status === CareOfferStatus.PENDING || o.status === CareOfferStatus.ACCEPTED)
         .map(async (o) => {
           const photoUrl = await this.photoUrlFor(o.caregiver.photoKey ?? o.caregiver.user.photoKey);
           return {
@@ -858,31 +861,50 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
               visit: {
                 status: { in: [VisitStatus.CHECKED_OUT, VisitStatus.COMPLETED] },
                 booking: { customerId: user.sub },
+                payments: { none: { status: PaymentStatus.PAID } },
               },
             },
             select: { visitId: true },
           })
         : null;
-      if (unpaid) {
+      const unpaidWithoutRow =
+        !unpaid && typeof (db.visit as { findMany?: unknown } | undefined)?.findMany === 'function'
+          ? await Promise.resolve(
+              db.visit.findMany({
+                where: {
+                  status: { in: [VisitStatus.CHECKED_OUT, VisitStatus.COMPLETED] },
+                  booking: { customerId: user.sub },
+                  payments: { none: { status: PaymentStatus.PAID } },
+                },
+                take: 1,
+                select: { id: true },
+              }),
+            )
+              .then((rows) => rows?.[0])
+              .catch(() => null)
+          : null;
+      if (unpaid || unpaidWithoutRow) {
         throw new ConflictException({
           message: 'You have an unpaid visit balance. Complete payment before requesting care.',
           code: 'UNPAID_VISIT_PENDING',
-          details: { visitId: unpaid.visitId },
+          details: { visitId: unpaid?.visitId ?? unpaidWithoutRow?.id },
         });
       }
 
-      if (schedule.isUrgent) {
-        const liveVisit = await db.visit.findFirst({
-          where: { status: { in: ACTIVE_VISIT_STATUSES }, booking: { customerId: user.sub } },
-          select: { id: true },
+      // A customer with an active visit waiting at checkout/in-progress cannot request additional care (even scheduled).
+      const activeCheckoutOrLive = await db.visit.findFirst({
+        where: {
+          status: schedule.isUrgent ? { in: ACTIVE_VISIT_STATUSES } : { in: [VisitStatus.CHECKED_OUT] },
+          booking: { customerId: user.sub },
+        },
+        select: { id: true },
+      });
+      if (activeCheckoutOrLive) {
+        throw new ConflictException({
+          message: 'Complete your ongoing visit before requesting another caregiver.',
+          code: 'LIVE_VISIT_IN_PROGRESS',
+          details: { visitId: activeCheckoutOrLive.id },
         });
-        if (liveVisit) {
-          throw new ConflictException({
-            message: 'Complete your ongoing visit before requesting another caregiver.',
-            code: 'LIVE_VISIT_IN_PROGRESS',
-            details: { visitId: liveVisit.id },
-          });
-        }
       }
 
       const openReq = await tx.careRequest.findFirst({
@@ -1062,7 +1084,11 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
     });
     if (!req) throw new NotFoundException('Care request not found');
     const updatedRadius = await this.syncOpenRequestState(req);
-    return this.formatCustomerRequest({ ...req, currentRadiusMeters: updatedRadius });
+    const currentStatus =
+      req.status === CareRequestStatus.OPEN && req.expiresAt.getTime() <= Date.now()
+        ? CareRequestStatus.EXPIRED
+        : req.status;
+    return this.formatCustomerRequest({ ...req, status: currentStatus, currentRadiusMeters: updatedRadius });
   }
 
   async boostCustomerRate(user: AuthUser, id: string, dto: BoostCareRequestRateDto) {
@@ -1075,7 +1101,24 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
     if (existing.expiresAt.getTime() <= now.getTime()) {
       throw new BadRequestException('This broadcast has expired');
     }
+    const feeGuide = await this.getFeeGuide(existing.specialty, existing.city);
+    if (dto.offeredRate < existing.offeredRate) {
+      throw new BadRequestException('Updated fee cannot be lower than your current offered fee');
+    }
+    if (feeGuide.caregiverCount > 0 && dto.offeredRate < feeGuide.minRate) {
+      throw new BadRequestException(
+        `Offered fee cannot be less than the minimum caregiver fee (Rs ${Math.round(feeGuide.minRate / 100)})`,
+      );
+    }
     const extendedExpiry = new Date(Math.max(existing.expiresAt.getTime(), now.getTime() + 120_000));
+    const updCount =
+      (await this.prisma.careRequest.updateMany?.({
+        where: { id, status: CareRequestStatus.OPEN, expiresAt: { gt: now } },
+        data: { offeredRate: dto.offeredRate, expiresAt: extendedExpiry },
+      })) ?? { count: 1 };
+    if (updCount.count === 0) {
+      throw new ConflictException('This care request is no longer open');
+    }
     const updated = await this.prisma.careRequest.update({
       where: { id },
       data: { offeredRate: dto.offeredRate, expiresAt: extendedExpiry },
@@ -1192,19 +1235,64 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
         throw new ConflictException('This offer is no longer available');
       }
 
+      const unpaidAccept =
+        typeof (db as { payment?: { findFirst?: unknown } }).payment?.findFirst === 'function'
+          ? await (db as PrismaService).payment.findFirst({
+              where: {
+                status: { in: ['PENDING', 'FAILED'] },
+                visit: {
+                  status: { in: [VisitStatus.CHECKED_OUT, VisitStatus.COMPLETED] },
+                  booking: { customerId: user.sub },
+                  payments: { none: { status: 'PAID' } },
+                },
+              },
+              select: { visitId: true },
+            })
+          : null;
+      const unpaidAcceptNoRow =
+        !unpaidAccept && typeof (db.visit as { findMany?: unknown } | undefined)?.findMany === 'function'
+          ? await Promise.resolve(
+              db.visit.findMany({
+                where: {
+                  status: { in: [VisitStatus.CHECKED_OUT, VisitStatus.COMPLETED] },
+                  booking: { customerId: user.sub },
+                  payments: { none: { status: 'PAID' } },
+                },
+                take: 1,
+                select: { id: true },
+              }),
+            )
+              .then((rows) => rows?.[0])
+              .catch(() => null)
+          : null;
+      if (unpaidAccept || unpaidAcceptNoRow) {
+        throw new ConflictException({
+          message: 'You have an unpaid visit balance. Complete payment before confirming another booking.',
+          code: 'UNPAID_VISIT_PENDING',
+          details: { visitId: unpaidAccept?.visitId ?? unpaidAcceptNoRow?.id },
+        });
+      }
+
       const schedule = this.occurrencesForRequest(freshReq, now);
       if (schedule.isUrgent) {
-        const cgBusy = await db.visit.findFirst({
+        const urgentWindowClash = await db.visit.findFirst({
           where: {
             booking: { caregiverId: cgId },
-            ...(imminentWhere
-              ? { OR: [{ status: { in: ACTIVE_VISIT_STATUSES } }, imminentWhere] }
-              : { status: { in: ACTIVE_VISIT_STATUSES } }),
+            OR: [
+              { status: { in: ACTIVE_VISIT_STATUSES } },
+              ...(imminentWhere ? [imminentWhere] : []),
+              {
+                status: { in: COMMITTED_VISIT_STATUSES },
+                scheduledDate: schedule.startDate,
+                timeWindowStart: { lt: schedule.timeWindowEnd },
+                timeWindowEnd: { gt: schedule.timeWindowStart },
+              },
+            ],
           },
           select: { id: true },
         });
-        if (cgBusy) {
-          throw new ConflictException('This caregiver just started another visit; please choose another offer');
+        if (urgentWindowClash) {
+          throw new ConflictException('This caregiver just accepted or started another visit; please choose another offer');
         }
 
         const custLive = await db.visit.findFirst({
@@ -1273,20 +1361,26 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
           status: BookingStatus.CONFIRMED,
         },
       });
-      const createdVisits = await Promise.all(
-        schedule.occurrences.map((scheduledDate) =>
-          tx.visit.create({
-            data: {
-              bookingId: createdBooking.id,
-              scheduledDate,
-              timeWindowStart: schedule.timeWindowStart,
-              timeWindowEnd: schedule.timeWindowEnd,
-              status: VisitStatus.CONFIRMED,
-            },
-          }),
-        ),
-      );
-      const firstCreatedVisit = createdVisits[0]!;
+      const firstCreatedVisit = await tx.visit.create({
+        data: {
+          bookingId: createdBooking.id,
+          scheduledDate: schedule.occurrences[0]!,
+          timeWindowStart: schedule.timeWindowStart,
+          timeWindowEnd: schedule.timeWindowEnd,
+          status: VisitStatus.CONFIRMED,
+        },
+      });
+      if (schedule.occurrences.length > 1) {
+        await tx.visit.createMany({
+          data: schedule.occurrences.slice(1).map((scheduledDate) => ({
+            bookingId: createdBooking.id,
+            scheduledDate,
+            timeWindowStart: schedule.timeWindowStart,
+            timeWindowEnd: schedule.timeWindowEnd,
+            status: VisitStatus.CONFIRMED,
+          })),
+        });
+      }
 
       const compOffers = await tx.careOffer.findMany({
         where: { requestId, id: { not: offerId } },
@@ -1377,6 +1471,48 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  /** Customer declines a single pending caregiver offer without cancelling the whole broadcast. */
+  async declineOffer(user: AuthUser, requestId: string, offerId: string) {
+    const req = await this.prisma.careRequest.findFirst({
+      where: { id: requestId, customerId: user.sub },
+      select: { id: true, status: true },
+    });
+    if (!req) throw new NotFoundException('Care request not found');
+    if (req.status !== CareRequestStatus.OPEN) {
+      throw new BadRequestException('This broadcast is no longer open');
+    }
+
+    const offer = await this.prisma.careOffer.findFirst({
+      where: { id: offerId, requestId },
+      include: { caregiver: { select: { userId: true } } },
+    });
+    if (!offer || offer.status !== CareOfferStatus.PENDING) {
+      throw new NotFoundException('Offer is no longer available');
+    }
+
+    await this.prisma.careOffer.updateMany({
+      where: { id: offerId, requestId, status: CareOfferStatus.PENDING },
+      data: { status: CareOfferStatus.REJECTED },
+    });
+
+    await this.audit.log({
+      actorId: user.sub,
+      action: 'care_offer.declined',
+      entityType: 'CareOffer',
+      entityId: offerId,
+      metadata: { requestId, caregiverId: offer.caregiverId },
+    });
+
+    this.realtime?.emit({ users: [user.sub, offer.caregiver.userId] }, RealtimeEvents.careOfferUpsert, {
+      requestId,
+      offerId,
+      caregiverId: offer.caregiverId,
+      rejected: true,
+    });
+
+    return { ok: true as const };
+  }
+
   /** Caregiver live radar: OPEN requests (urgent, scheduled, and regular) inside expanding radius. */
   async getCaregiverRadar(user: AuthUser) {
     const profile = await this.caregiverProfileForUser(user.sub);
@@ -1437,8 +1573,17 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
     const cgLat = Number(profile.currentLat);
     const cgLng = Number(profile.currentLng);
     const cgCities = (profile.serviceArea as { cities?: string[] } | null)?.cities ?? [];
+
     const metersPerMinute = (Math.max(speedKmh, 1) * 1000) / 60;
     const isGlobalTier = (radius: number) => radius >= RADIUS_TIERS_METERS[RADIUS_TIERS_METERS.length - 1]!;
+
+    const cgCommittedVisits =
+      typeof (this.prisma.visit as { findMany?: unknown } | undefined)?.findMany === 'function'
+        ? await this.prisma.visit.findMany({
+            where: { status: { in: COMMITTED_VISIT_STATUSES }, booking: { caregiverId: profile.id } },
+            select: { scheduledDate: true, timeWindowStart: true, timeWindowEnd: true },
+          })
+        : [];
 
     const visible: Array<Record<string, unknown>> = [];
     for (const r of openRequests) {
@@ -1458,19 +1603,14 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
       let schedule: ResolvedCareSchedule | null = null;
       if (!reqIsUrgent && r.startDate && r.timeWindowStart && r.timeWindowEnd) {
         schedule = this.occurrencesForRequest(r, now);
-        const dateFilter =
-          schedule.occurrences.length > 1 ? { in: schedule.occurrences } : schedule.occurrences[0]!;
-        const clash = await this.prisma.visit.findFirst({
-          where: {
-            status: { in: COMMITTED_VISIT_STATUSES },
-            booking: { caregiverId: profile.id },
-            scheduledDate: dateFilter,
-            timeWindowStart: { lt: schedule.timeWindowEnd },
-            timeWindowEnd: { gt: schedule.timeWindowStart },
-          },
-          select: { id: true },
-        });
-        if (clash) continue;
+        const occDays = new Set(schedule.occurrences.map((d) => d.toISOString().slice(0, 10)));
+        const hasClashInPrefetched = (cgCommittedVisits ?? []).some(
+          (v) =>
+            occDays.has(new Date(v.scheduledDate).toISOString().slice(0, 10)) &&
+            v.timeWindowStart < schedule!.timeWindowEnd &&
+            v.timeWindowEnd > schedule!.timeWindowStart,
+        );
+        if (hasClashInPrefetched) continue;
       }
 
       const myOffer = r.offers[0];
@@ -1487,10 +1627,11 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
         recurrenceDays: schedule ? schedule.recurrenceDays : [],
         visitCount: schedule ? schedule.occurrences.length : 1,
         notes: r.notes,
-        lat: Number(r.lat),
-        lng: Number(r.lng),
+        // Zone-level coordinates (~110m precision) and city/neighborhood preview before acceptance (privacy).
+        lat: Math.round(Number(r.lat) * 1000) / 1000,
+        lng: Math.round(Number(r.lng) * 1000) / 1000,
         city: r.city,
-        addressPreview: r.address.addressLine,
+        addressPreview: r.address.city,
         patientFirstName: r.patient.name.split(' ')[0] ?? r.patient.name,
         distanceMeters: dist,
         etaMinutes: Math.max(1, Math.ceil(dist / metersPerMinute)),
@@ -1599,9 +1740,10 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
     }
 
     const finalRate = dto.offeredRate ?? req.offeredRate;
-    if (profile.minRatePerVisit !== null && profile.minRatePerVisit !== undefined && finalRate < profile.minRatePerVisit) {
+    const cgMinRate = profile.minRatePerVisit ?? profile.ratePerVisit;
+    if (cgMinRate !== null && cgMinRate !== undefined && finalRate < cgMinRate) {
       throw new BadRequestException(
-        `Offered rate cannot be lower than your minimum rate (Rs ${Math.round(profile.minRatePerVisit / 100)})`,
+        `Offered rate cannot be lower than your minimum rate (Rs ${Math.round(cgMinRate / 100)})`,
       );
     }
     if (profile.maxRatePerVisit !== null && profile.maxRatePerVisit !== undefined && finalRate > profile.maxRatePerVisit) {
@@ -1610,30 +1752,65 @@ export class CareRequestsService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    const existingOffer =
+      typeof this.prisma.careOffer.findUnique === 'function'
+        ? await this.prisma.careOffer.findUnique({
+            where: { requestId_caregiverId: { requestId, caregiverId: profile.id } },
+          })
+        : null;
+    if (
+      existingOffer &&
+      existingOffer.status === CareOfferStatus.PENDING &&
+      existingOffer.expiresAt.getTime() > now.getTime()
+    ) {
+      throw new ConflictException(
+        'You already have a pending offer on this request. Withdraw it first to send a new offer.',
+      );
+    }
+    if (
+      existingOffer &&
+      existingOffer.updatedAt instanceof Date &&
+      now.getTime() - existingOffer.updatedAt.getTime() < 10_000
+    ) {
+      throw new BadRequestException('Please wait a few seconds before sending another offer.');
+    }
+
     const metersPerMinute = (Math.max(speedKmh, 1) * 1000) / 60;
     const etaMinutes = Math.max(1, Math.ceil(dist / metersPerMinute));
     const offerExpiresAt = new Date(Math.min(req.expiresAt.getTime(), now.getTime() + OFFER_TTL_MS));
 
-    const offer = await this.prisma.careOffer.upsert({
-      where: { requestId_caregiverId: { requestId, caregiverId: profile.id } },
-      create: {
-        requestId,
-        caregiverId: profile.id,
-        offeredRate: finalRate,
-        etaMinutes,
-        distanceMeters: dist,
-        note: dto.note?.trim() || null,
-        status: CareOfferStatus.PENDING,
-        expiresAt: offerExpiresAt,
-      },
-      update: {
-        offeredRate: finalRate,
-        etaMinutes,
-        distanceMeters: dist,
-        note: dto.note?.trim() || null,
-        status: CareOfferStatus.PENDING,
-        expiresAt: offerExpiresAt,
-      },
+    const offer = await this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as { $executeRaw?: unknown }).$executeRaw === 'function') {
+        await (tx as { $executeRaw: (q: TemplateStringsArray, ...v: unknown[]) => Promise<unknown> })
+          .$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`carereq:${requestId}`}))`;
+      }
+      if (typeof (tx.careRequest as { findUnique?: unknown } | undefined)?.findUnique === 'function') {
+        const freshReq = await tx.careRequest.findUnique({ where: { id: requestId }, select: { status: true, expiresAt: true } });
+        if (freshReq && (freshReq.status !== CareRequestStatus.OPEN || freshReq.expiresAt.getTime() <= now.getTime())) {
+          throw new ConflictException('This request is no longer open');
+        }
+      }
+      return tx.careOffer.upsert({
+        where: { requestId_caregiverId: { requestId, caregiverId: profile.id } },
+        create: {
+          requestId,
+          caregiverId: profile.id,
+          offeredRate: finalRate,
+          etaMinutes,
+          distanceMeters: dist,
+          note: dto.note?.trim() || null,
+          status: CareOfferStatus.PENDING,
+          expiresAt: offerExpiresAt,
+        },
+        update: {
+          offeredRate: finalRate,
+          etaMinutes,
+          distanceMeters: dist,
+          note: dto.note?.trim() || null,
+          status: CareOfferStatus.PENDING,
+          expiresAt: offerExpiresAt,
+        },
+      });
     });
 
     await this.notifications.notify({
@@ -1695,7 +1872,8 @@ export class CustomerCareRequestsController {
   }
 
   @Post()
-  @ApiOperation({ summary: 'Broadcast an urgent care request to online nearby caregivers (expanding radius).' })
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Broadcast a live care request to online nearby caregivers (expanding radius).' })
   create(@CurrentUser() user: AuthUser, @Body() dto: CreateCareRequestDto) {
     return this.service.createCustomerRequest(user, dto);
   }
@@ -1737,6 +1915,16 @@ export class CustomerCareRequestsController {
   ) {
     return this.service.acceptOffer(user, id, offerId);
   }
+
+  @Post(':id/offers/:offerId/decline')
+  @ApiOperation({ summary: 'Decline one caregiver offer without cancelling the broadcast.' })
+  declineOffer(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('offerId', ParseUUIDPipe) offerId: string,
+  ) {
+    return this.service.declineOffer(user, id, offerId);
+  }
 }
 
 @ApiTags('Caregiver Care Requests Radar')
@@ -1747,12 +1935,13 @@ export class CaregiverCareRequestsController {
   constructor(private readonly service: CareRequestsService) {}
 
   @Get('radar')
-  @ApiOperation({ summary: 'Fetch open urgent broadcasts currently in range for the online caregiver.' })
+  @ApiOperation({ summary: 'Fetch open live broadcasts currently in range for the online caregiver.' })
   radar(@CurrentUser() user: AuthUser) {
     return this.service.getCaregiverRadar(user);
   }
 
   @Post(':id/offers')
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
   @ApiOperation({ summary: 'Accept the customer fee or send a counter-offer on an open care request.' })
   submitOffer(
     @CurrentUser() user: AuthUser,

@@ -4,6 +4,7 @@ import {
   ConflictException,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Injectable,
   Module,
@@ -422,6 +423,9 @@ export class CaregiversService {
     const existing = await this.prisma.caregiverProfile.findUnique({
       where: { userId: user.sub },
     });
+    if (user.role === UserRole.ADMIN) {
+      throw new ForbiddenException('Admin accounts cannot register as caregivers');
+    }
     if (existing) {
       throw new ConflictException('Caregiver profile already exists');
     }
@@ -479,12 +483,36 @@ export class CaregiversService {
       { type: 'caregiver', id: profile.id, action: 'registered', status: VerificationStatus.PENDING },
     );
     const tokens = await this.auth.issueTokens(user.sub, 'CAREGIVER', user.phone);
-    return { ...profile, ...tokens };
+    return { ...profile, cnic: maskValue(dto.cnic, 4), ...tokens };
   }
 
   /** Public delivery URL for a stored photo key, or null when none was uploaded. */
   private async photoUrlFor(photoKey: string | null): Promise<string | null> {
     return photoKey ? this.storage.presignedGet(photoKey) : null;
+  }
+
+  /** Batched completed-visit counts per caregiverId (avoids N+1 visit.count queries). */
+  private async completedVisitsCountMap(caregiverIds: string[]): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (caregiverIds.length === 0) return map;
+    if (typeof (this.prisma.visit as { findMany?: unknown } | undefined)?.findMany !== 'function') {
+      await Promise.all(
+        caregiverIds.map(async (id) => {
+          map.set(id, await this.completedVisitsCount(id));
+        }),
+      );
+      return map;
+    }
+    const rows =
+      (await this.prisma.visit.findMany({
+        where: { status: 'COMPLETED', booking: { caregiverId: { in: caregiverIds } } },
+        select: { booking: { select: { caregiverId: true } } },
+      })) ?? [];
+    for (const r of rows) {
+      const cid = (r as { booking?: { caregiverId?: string } }).booking?.caregiverId;
+      if (cid) map.set(cid, (map.get(cid) ?? 0) + 1);
+    }
+    return map;
   }
 
   /** How many visits this caregiver has fully completed, for ranking/badges. */
@@ -597,6 +625,9 @@ export class CaregiversService {
     });
     if (!profile) {
       throw new NotFoundException('Caregiver profile not found');
+    }
+    if (!file?.buffer) {
+      throw new BadRequestException('Document file is required');
     }
     this.storage.validateUpload(file.mimetype, file.buffer.length);
     const stored = await this.storage.put(
@@ -760,9 +791,10 @@ export class CaregiversService {
         .filter((cid): cid is string => Boolean(cid)),
     );
 
+    const completedMap = await this.completedVisitsCountMap(itemIds);
     const withPhotos = await Promise.all(
       items.map(async ({ photoKey, ...rest }) => {
-        const completedVisits = await this.completedVisitsCount(rest.id);
+        const completedVisits = completedMap.get(rest.id) ?? 0;
         return {
           ...rest,
           onActiveVisit: onActiveVisitIds.has(rest.id),
@@ -925,20 +957,20 @@ export class CaregiversService {
       where: { id: profile.id },
       data: { currentLat: dto.lat, currentLng: dto.lng, locationUpdatedAt: new Date() },
     });
+    // Never broadcast raw caregiver coordinates globally to all customer sockets.
     this.realtime?.emit({ roles: [UserRole.CUSTOMER] }, RealtimeEvents.caregiverPresence, {
       caregiverId: profile.id,
       online: true,
       availableNow: profile.acceptingImmediate,
-      lat: dto.lat,
-      lng: dto.lng,
     });
     return { ok: true as const };
   }
 
   private async withdrawPendingOffersForCaregiver(caregiverId: string): Promise<void> {
     if (typeof this.prisma.careOffer?.findMany !== 'function') return;
+    // Turning off urgent/emergency availability only withdraws urgent requests; scheduled & regular offers stay active.
     const pending = await this.prisma.careOffer.findMany({
-      where: { caregiverId, status: 'PENDING' },
+      where: { caregiverId, status: 'PENDING', request: { isUrgent: true } },
       select: { id: true, requestId: true, request: { select: { customerId: true } } },
     });
     if (!pending || pending.length === 0) return;
@@ -1075,7 +1107,7 @@ export class CaregiversService {
       this.config.getNumber('booking.immediateAvgSpeedKmh'),
       this.config.getNumber('booking.immediateLockBeforeConfirmedMinutes'),
     ]);
-    const maxDistanceMeters = query.radiusMeters ?? defaultMaxDistanceMeters;
+    const maxDistanceMeters = Math.min(query.radiusMeters ?? defaultMaxDistanceMeters, 50_000);
     const urgentOnly = query.urgentOnly !== false;
     const imminentWhere = urgentOnly ? imminentConfirmedVisitWhere(now, lockBeforeConfirmedMinutes) : null;
     // Cheap bounding box first so the DB narrows the candidates; the exact
@@ -1132,11 +1164,19 @@ export class CaregiversService {
         const latNum = Number(currentLat);
         const lngNum = Number(currentLng);
         const meters = Math.round(distanceMeters(lat, lng, latNum, lngNum));
-        return { ...rest, lat: latNum, lng: lngNum, distanceMeters: meters, etaMinutes: Math.max(1, Math.ceil(meters / metersPerMinute)) };
+        return {
+          ...rest,
+          // Round to ~110m precision on public/nearby discovery responses so exact caregiver GPS is never exposed pre-booking.
+          lat: Math.round(latNum * 1000) / 1000,
+          lng: Math.round(lngNum * 1000) / 1000,
+          distanceMeters: meters,
+          etaMinutes: Math.max(1, Math.ceil(meters / metersPerMinute)),
+        };
       })
       .filter((c) => c.distanceMeters <= maxDistanceMeters)
       .sort((a, b) => a.distanceMeters - b.distanceMeters);
     const page = nearby.slice((query.page - 1) * query.limit, query.page * query.limit);
+    const nearbyCompletedMap = await this.completedVisitsCountMap(page.map((p) => p.id));
     const items = await Promise.all(
       page.map(async ({ photoKey, ...rest }) => ({
         ...rest,
@@ -1146,7 +1186,7 @@ export class CaregiversService {
           experienceYears: rest.experienceYears,
           ratingAverage: rest.ratingAverage,
           ratingCount: rest.ratingCount,
-          completedVisits: await this.completedVisitsCount(rest.id),
+          completedVisits: nearbyCompletedMap.get(rest.id) ?? 0,
         }),
       })),
     );
@@ -1418,6 +1458,10 @@ export class PublicCaregiverController {
       'Public search for verified, approved caregivers filtered by specialty and city. Cached in Redis for low-latency under 3G networks. The X-Cache header reports whether the page came from Redis (HIT) or PostgreSQL (MISS). With ?immediate=true&lat=&lng= it becomes the nearby-now (emergency) search: only caregivers available right now within booking.immediateMaxDistanceMeters, each with distanceMeters + etaMinutes, nearest first (X-Cache: BYPASS).',
   })
   async search(@Query() query: SearchQueryDto, @Res({ passthrough: true }) res: Response) {
+    if (query.immediate && query.lat !== undefined && query.lng !== undefined) {
+      res.setHeader('x-cache', 'BYPASS');
+      return this.caregivers.searchNearbyNow(query);
+    }
     const { result, cache } = await this.caregivers.search(query);
     res.setHeader('x-cache', cache);
     return result;

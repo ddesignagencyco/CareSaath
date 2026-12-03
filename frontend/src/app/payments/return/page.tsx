@@ -7,7 +7,7 @@ import { CheckCircle2, Clock, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Logo } from "@shared/brand";
 import { LocaleProvider } from "@shared/i18n/provider";
 import { formatMoney } from "@shared/lib/format";
@@ -32,13 +32,31 @@ function ReturnInner() {
 
   // Once settled, refresh the shared payments caches so bookings/visits drop the "payment due" state.
   const qc = useQueryClient();
+  const [cancelledVisitId, setCancelledVisitId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!cancelled || !paymentId) return;
+    let active = true;
+    paymentsApi
+      .cancel(paymentId)
+      .then((res) => {
+        if (active && res.visitId) setCancelledVisitId(res.visitId);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        void qc.invalidateQueries({ queryKey: keys.payments });
+      });
+    return () => {
+      active = false;
+    };
+  }, [cancelled, paymentId, qc]);
+
   const settled = payment.data?.status === "PAID";
   useEffect(() => {
     if (settled) qc.invalidateQueries({ queryKey: keys.payments });
   }, [settled, qc]);
 
   const bookingId = payment.data?.visit.bookingId;
-  const bookingHref = bookingId ? `/customer/bookings/${bookingId}` : "/customer/bookings";
+  const bookingHref = bookingId ? `/customer/bookings/${bookingId}` : cancelledVisitId ? `/customer/visits/${cancelledVisitId}` : "/customer/visits";
 
   const state: "cancelled" | "paid" | "failed" | "confirming" | "unknown" = cancelled
     ? "cancelled"

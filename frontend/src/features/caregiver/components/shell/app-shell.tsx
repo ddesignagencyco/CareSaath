@@ -9,6 +9,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { Logo, LogoMark } from "@shared/brand";
 import { LanguageToggle } from "@shared/i18n/language-toggle";
+import { hasStoredLocale, useLocaleControl } from "@shared/i18n/provider";
 import { formatPkMobile } from "@shared/lib/phone";
 import { IconButton } from "@shared/ui/button";
 import { useSidebarCollapsed } from "@shared/lib/use-sidebar-collapsed";
@@ -52,8 +53,14 @@ function CountBadge({ count, className }: { count?: number; className?: string }
 export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const { setLocale } = useLocaleControl();
   const { raw, hydrated } = useSessionRaw();
   const me = useMe();
+  useEffect(() => {
+    const pref = me.data?.preferredLanguage;
+    if (!pref || hasStoredLocale("caresaath.caregiver.locale")) return;
+    setLocale(pref === "UR" ? "ur" : "en");
+  }, [me.data?.preferredLanguage, setLocale]);
   const signOut = useSignOut();
   const client = useQueryClient();
   const approved = me.data?.caregiverProfile?.verificationStatus === "APPROVED";

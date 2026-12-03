@@ -18,7 +18,7 @@ import { useFmt } from "@shared/i18n/use-fmt";
 import { useLabels } from "@shared/i18n/use-labels";
 import { visitsApi } from "@/features/caregiver/lib/api/caregiver";
 import { keys } from "@/features/caregiver/lib/api/keys";
-import { ACTIVE_STATUSES, dayKey, localDayKey, VISIT_TONE } from "@shared/lib/visit";
+import { ACTIVE_STATUSES, dayKey, localDayKey, VISIT_TONE, visitStart } from "@shared/lib/visit";
 
 type Tab = "active" | "upcoming" | "past" | "all";
 
@@ -41,7 +41,12 @@ export default function VisitsPage() {
   const today = now ? localDayKey(now) : "";
   const visible = (list.data?.items ?? []).filter((v) => v.status !== "REQUESTED" && v.status !== "DECLINED");
   const active = visible.filter((v) => ACTIVE_STATUSES.includes(v.status));
-  const upcoming = visible.filter((v) => ACTIVE_STATUSES.includes(v.status) || (v.status === "CONFIRMED" && dayKey(v.scheduledDate) >= today));
+  const upcoming = visible.filter(
+    (v) =>
+      ACTIVE_STATUSES.includes(v.status) ||
+      (v.status === "CONFIRMED" &&
+        (dayKey(v.scheduledDate) > today || (dayKey(v.scheduledDate) === today && visitStart(v.scheduledDate, v.timeWindowEnd) >= now))),
+  );
   const past = visible
     .filter((v) => !upcoming.includes(v))
     .sort((a, b) => b.scheduledDate.localeCompare(a.scheduledDate) || b.timeWindowStart.localeCompare(a.timeWindowStart));

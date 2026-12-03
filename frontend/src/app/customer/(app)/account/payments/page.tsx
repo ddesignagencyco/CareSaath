@@ -96,6 +96,8 @@ function Receipt({ id, onClose }: { id: string; onClose: () => void }) {
             items={[
               { label: tr("method"), value: L.paymentMethod(p.method) },
               { label: tr("visitDate"), value: f.date(p.visit.scheduledDate.slice(0, 10)) },
+              { label: tr("caregiverShare"), value: formatMoney(p.caregiverAmount) },
+              { label: tr("commission"), value: formatMoney(p.commissionAmount) },
               {
                 label: tr("reference"),
                 value: p.gatewayRef ? (
