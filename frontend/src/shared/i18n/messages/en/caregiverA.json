@@ -137,6 +137,8 @@
     "requestsWaiting": "{count, plural, one {Booking request waiting} other {Booking requests waiting}}",
     "liveRequestsNearby": "Live requests nearby",
     "availableToWithdraw": "Available to withdraw",
+    "upcomingVisits": "Upcoming visits",
+    "completedVisits": "Completed visits",
     "schedule": "Today's schedule",
     "allVisits": "All visits",
     "noVisitsToday": "No visits scheduled for today."

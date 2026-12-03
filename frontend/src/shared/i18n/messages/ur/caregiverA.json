@@ -137,6 +137,8 @@
     "requestsWaiting": "{count, plural, one {بکنگ کی درخواست منتظر ہے} other {بکنگ کی درخواستیں منتظر ہیں}}",
     "liveRequestsNearby": "قریبی لائیو درخواستیں",
     "availableToWithdraw": "نکلوانے کے لیے دستیاب",
+    "upcomingVisits": "آنے والے وزٹ",
+    "completedVisits": "مکمل شدہ وزٹ",
     "schedule": "آج کا شیڈول",
     "allVisits": "تمام وزٹ",
     "noVisitsToday": "آج کوئی وزٹ شیڈول نہیں ہے۔"
